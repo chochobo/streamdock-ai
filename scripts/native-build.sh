@@ -90,6 +90,7 @@ app="$stage/StreamDockAI.app"
 contents="$app/Contents"
 resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources/runtime" "$resources/backend"
+cp "$workspace/native/Resources/AppIcon.icns" "$resources/AppIcon.icns"
 
 cp "$node_bin" "$resources/runtime/node"
 cp "$workspace/package.json" "$resources/backend/package.json"
@@ -111,6 +112,7 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>StreamDockAI</string>
   <key>CFBundleIdentifier</key><string>local.streamdock.ai</string>
   <key>CFBundleName</key><string>StreamDock AI</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleDisplayName</key><string>StreamDock AI</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
