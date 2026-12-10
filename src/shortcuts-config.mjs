@@ -143,14 +143,17 @@ export async function readShortcutsConfig({ home = os.homedir(), file = path.joi
     const source = data.items ?? [];
     const valid = [];
     let skipped = 0;
+    const builtins = data.builtins !== false;
     for (const entry of source) {
+      // A built-in key the user placed (#51) is part of the built-ins: hidden while they are off.
+      if (!builtins && entry && typeof entry === 'object' && entry.builtin === true) continue;
       const item = valid.length < MAX_ITEMS ? normalize(entry) : null;
       if (!item) { skipped++; continue; }
       // A missing or unsafe picture only loses the picture, never the key.
       if (item.icon && !(await iconFileUsable(item.icon))) delete item.icon;
       valid.push({ ...item, ...placeOf(entry.place) });
     }
-    return assemble(valid, data.builtins !== false, 'ok', skipped);
+    return assemble(valid, builtins, 'ok', skipped);
   } catch (error) {
     return assemble([], true, error?.code === 'ENOENT' ? 'unconfigured' : 'unavailable', 0);
   } finally { await handle?.close().catch(() => {}); }

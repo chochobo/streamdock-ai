@@ -84,3 +84,23 @@ test('moving a key does not change its id', async t => {
   assert.equal(a.items[0].id, b.items[0].id);
   assert.equal(a.items[0].id, c.items[0].id);
 });
+
+test('a placed built-in (builtin: true) follows the built-in switch', async t => {
+  const pinned = { label: '음소거', caption: '전환', type: 'system', system: 'mute', builtin: true, place: { xl: { page: 1, row: 1, col: 1 } } };
+  const off = await read(t, { version: 1, builtins: false, items: [pinned, { label: 'A', type: 'app', app: 'Notes' }] });
+  assert.deepEqual(off.items.map(item => item.label), ['A']);
+  assert.equal(off.skipped, 0, 'a hidden built-in is not a skipped item');
+  const on = await read(t, { version: 1, items: [pinned] });
+  assert.equal(on.items.filter(item => item.system === 'mute').length, 1);
+  assert.equal(placeShortcuts(on.items, layoutFor(PROFILES.xl)).order[0], on.items.find(item => item.system === 'mute').id);
+  // A plain system item the user wrote stays even with the built-ins off.
+  const own = await read(t, { version: 1, builtins: false, items: [{ ...pinned, builtin: undefined }] });
+  assert.equal(own.items.length, 1);
+});
+
+test('the misplaced notice works without a layout (default device) and is translated', async () => {
+  const items = featureItems('shortcuts', { shortcuts: { status: 'ok', skipped: 0, items: [{ id: 'sc-0-aaaaaaaa', label: 'A', type: 'app', app: 'Notes', placeInvalid: true }] } });
+  assert.equal(items.at(-1).id, 'shortcuts-misplaced');
+  const { translateKeys } = await import('../src/i18n.mjs');
+  assert.equal(translateKeys([{ ...items.at(-1), index: 0 }], 'en')[0].label, 'Misplaced');
+});

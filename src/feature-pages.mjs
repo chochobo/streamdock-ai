@@ -1,4 +1,5 @@
 import { placeShortcuts } from './shortcut-placement.mjs';
+import { DEFAULT_PROFILE_ID, PROFILES, layoutFor } from './device-profiles.mjs';
 // Pure rendering model: these helpers never contact a service or mutate state.
 const clean=(value,max=80)=>typeof value==='string'?Array.from(value.replace(/[\p{Cc}\p{Cf}]/gu,' ').trim()).slice(0,max).join(''):'';
 const finite=(value,min=-Infinity,max=Infinity)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max?value:null;
@@ -302,7 +303,7 @@ function shortcutItems(config, layout) {
   if(config?.status==='unavailable')items.push(item('shortcuts-unavailable','설정 파일 확인','미확인','shortcuts.json을 읽지 못했습니다. 본인만 고칠 수 있는 JSON 파일인지 확인하세요.','unknown'));
   else if(config?.status==='unconfigured')items.push(item('shortcuts-setup','바로가기 설정','설정 필요','~/.config/streamdock-ai/shortcuts.json에 항목을 적으면 여기에 나타납니다. 예제는 examples/shortcuts.example.json입니다.','unknown'));
   if(Number.isSafeInteger(config?.skipped)&&config.skipped>0)items.push(item('shortcuts-skipped','건너뜀',`${config.skipped}개`,'형식이 맞지 않는 항목은 건너뛰었습니다.','unknown'));
-  const misplaced=layout?placeShortcuts(items,layout).misplaced:0;
+  const misplaced=placeShortcuts(items,layout||layoutFor(PROFILES[DEFAULT_PROFILE_ID])).misplaced;
   if(misplaced>0)items.push(item('shortcuts-misplaced','위치 오류',`${misplaced}개`,'지정한 칸을 쓸 수 없어 남은 칸에 놓았습니다.','unknown'));
   return items;
 }
