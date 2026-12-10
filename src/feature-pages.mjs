@@ -1,3 +1,4 @@
+import { placeShortcuts } from './shortcut-placement.mjs';
 // Pure rendering model: these helpers never contact a service or mutate state.
 const clean=(value,max=80)=>typeof value==='string'?Array.from(value.replace(/[\p{Cc}\p{Cf}]/gu,' ').trim()).slice(0,max).join(''):'';
 const finite=(value,min=-Infinity,max=Infinity)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max?value:null;
@@ -280,7 +281,7 @@ function creditItems(credits) {
 // User shortcuts (#33). Labels and captions are the user's own words and are
 // never translated; only the built-in system keys (ids scb-*) are.
 const SHORTCUT_CAPTION={app:'앱 열기',url:'링크',text:'문구',command:'길게'};
-function shortcutItems(config) {
+function shortcutItems(config, layout) {
   const list=Array.isArray(config?.items)?config.items:[];
   const items=list.filter(sc=>sc&&typeof sc.id==='string').map(sc=>{
     const caption=clean(sc.caption,24)||(sc.type==='system'?'':SHORTCUT_CAPTION[sc.type]||'');
@@ -294,21 +295,25 @@ function shortcutItems(config) {
       :clean(sc.label,40);
     // iconId is the picture store's opaque id (#47), never a path.
     const icon=typeof sc.iconId==='string'&&/^[a-f0-9]{16}$/.test(sc.iconId)?{icon:sc.iconId}:{};
-    return {...item(sc.id,clean(sc.label,40)||'바로가기',caption,detail,sc.type==='command'?'blocked':'idle',`shortcut:${sc.id}`),...icon};
+    // place/placeInvalid (#51) only steer where planPage puts the key.
+    const place=sc.placeInvalid?{placeInvalid:true}:sc.place&&typeof sc.place==='object'?{place:sc.place}:{};
+    return {...item(sc.id,clean(sc.label,40)||'바로가기',caption,detail,sc.type==='command'?'blocked':'idle',`shortcut:${sc.id}`),...icon,...place};
   });
   if(config?.status==='unavailable')items.push(item('shortcuts-unavailable','설정 파일 확인','미확인','shortcuts.json을 읽지 못했습니다. 본인만 고칠 수 있는 JSON 파일인지 확인하세요.','unknown'));
   else if(config?.status==='unconfigured')items.push(item('shortcuts-setup','바로가기 설정','설정 필요','~/.config/streamdock-ai/shortcuts.json에 항목을 적으면 여기에 나타납니다. 예제는 examples/shortcuts.example.json입니다.','unknown'));
   if(Number.isSafeInteger(config?.skipped)&&config.skipped>0)items.push(item('shortcuts-skipped','건너뜀',`${config.skipped}개`,'형식이 맞지 않는 항목은 건너뛰었습니다.','unknown'));
+  const misplaced=layout?placeShortcuts(items,layout).misplaced:0;
+  if(misplaced>0)items.push(item('shortcuts-misplaced','위치 오류',`${misplaced}개`,'지정한 칸을 쓸 수 없어 남은 칸에 놓았습니다.','unknown'));
   return items;
 }
 
 /** Produce 293S feature keys. Unknown modes and missing sources are explicit. */
-export function featureItems(mode, {machine,pomodoro,market,parcels,worktrees,usage,agents,remote,credits,settings,cleanup,shortcuts}={}) {
+export function featureItems(mode, {machine,pomodoro,market,parcels,worktrees,usage,agents,remote,credits,settings,cleanup,shortcuts,layout}={}) {
   switch(mode){
     case 'summary':return summaryItems({agents,usage});
     case 'machines':return machineItems(machine,cleanup);
     case 'pomodoro':return timerItems(pomodoro);
-    case 'shortcuts':return shortcutItems(shortcuts);
+    case 'shortcuts':return shortcutItems(shortcuts,layout);
     case 'market':return marketItems(market);
     case 'parcels':return parcelItems(parcels);
     case 'worktrees':return worktreeItems(worktrees);
