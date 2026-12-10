@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import dns from 'node:dns';
 import { constants, promises as fs } from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -12,7 +14,8 @@ import { MAX_ICON_BYTES } from './shortcuts-config.mjs';
 //
 // Sources, in order: the item's own `icon` file, the app's bundle icon, the
 // site's favicon, a built-in mail glyph for mailto. Favicons are the only network
-// use: http/https, the item's host only, no cookies, bounded time, size and redirects.
+// use: the page from the item's host only, icons also from public https hosts the
+// site points to (see fetchFavicon); no cookies, bounded time, size and redirects.
 
 export const ICON_PX = 128;
 const OSASCRIPT = '/usr/bin/osascript';
@@ -161,7 +164,7 @@ function imageKind(buffer) {
 
 // Render an SVG at about ICON_PX from its declared size (sharp's 72 dpi means
 // one user unit per pixel), so a large declared size cannot exceed the pixel limit.
-function svgDensity(buffer) {
+function svgDensity(buffer, target = ICON_PX) {
   const root = buffer.toString('utf8').match(/<svg\b[^<>]*>/i)?.[0] || '';
   const number = name => {
     const value = root.match(new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+)\\s*(px)?\\s*["']`, 'i'));
@@ -172,8 +175,14 @@ function svgDensity(buffer) {
     const box = root.match(/\sviewBox\s*=\s*["']\s*[-0-9.]+[\s,]+[-0-9.]+[\s,]+([0-9.]+)[\s,]+([0-9.]+)/i);
     size = box ? Math.max(Number.parseFloat(box[1]), Number.parseFloat(box[2])) : NaN;
   }
-  return size > 0 ? Math.min(10_000, Math.max(1, (72 * ICON_PX) / size)) : 72;
+  return size > 0 ? Math.min(10_000, Math.max(1, (72 * target) / size)) : 72;
 }
+
+// Site pictures sit on a light rounded square the size of a macOS app icon's
+// body, so app and site keys look the same size. Measured on this Mac: NSWorkspace
+// draws Mail, Safari, Notes, Calendar, Terminal and ChatGPT at 128 px with an
+// opaque 104 px body inset 12 px; a 23.5 px corner radius matches its outline.
+const PLATE = { inset: 12, size: 104, radius: 23.5, logo: 64 };
 
 /** Decode any supported picture and re-encode it as a square PNG; null if unreadable. */
 export async function normalizeIcon(buffer, sharp, { backdrop = false } = {}) {
@@ -181,7 +190,7 @@ export async function normalizeIcon(buffer, sharp, { backdrop = false } = {}) {
   let input = buffer, options = {};
   const kind = imageKind(buffer);
   if (!kind) return null;
-  if (kind === 'svg') options = { density: svgDensity(buffer) };
+  if (kind === 'svg') options = { density: svgDensity(buffer, backdrop ? PLATE.logo : ICON_PX) };
   if (kind === 'ico') {
     const icon = decodeIco(buffer);
     if (!icon) return null;
@@ -189,23 +198,30 @@ export async function normalizeIcon(buffer, sharp, { backdrop = false } = {}) {
     else { input = icon.raw; options = { raw: { width: icon.width, height: icon.height, channels: 4 } }; }
   }
   try {
-    const inner = backdrop ? 96 : ICON_PX;
-    const fitted = await sharp(input, { failOn: 'error', limitInputPixels: 4_194_304, ...options })
-      .resize(inner, inner, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
-    if (!backdrop) return fitted;
-    // Favicons are often dark marks on transparency; a light tile keeps them visible on the dark key.
-    const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_PX}" height="${ICON_PX}"><rect width="${ICON_PX}" height="${ICON_PX}" rx="26" fill="#f4f6f8"/></svg>`);
-    const offset = (ICON_PX - inner) / 2;
-    return await sharp(plate).composite([{ input: fitted, left: offset, top: offset }]).png().toBuffer();
+    const image = () => sharp(input, { failOn: 'error', limitInputPixels: 4_194_304, ...options });
+    const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
+    if (!backdrop) return await image().resize(ICON_PX, ICON_PX, { fit: 'contain', background: transparent }).png().toBuffer();
+    // A small raster is enlarged only by a whole factor with nearest-neighbour
+    // sampling (16 px -> 64 px stays crisp); anything else is fitted smoothly.
+    const meta = kind === 'svg' ? null : await image().metadata();
+    const side = meta ? Math.max(meta.width, meta.height) : PLATE.logo;
+    const whole = side < PLATE.logo ? Math.floor(PLATE.logo / side) : 0;
+    const box = whole >= 2 ? side * whole : PLATE.logo;
+    const logo = await image().resize(box, box, { fit: 'contain', background: transparent, ...(whole >= 2 ? { kernel: 'nearest' } : {}) }).png().toBuffer();
+    const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_PX}" height="${ICON_PX}"><rect x="${PLATE.inset}" y="${PLATE.inset}" width="${PLATE.size}" height="${PLATE.size}" rx="${PLATE.radius}" fill="#f4f6f8"/></svg>`);
+    const offset = Math.round((ICON_PX - box) / 2);
+    return await sharp(plate).composite([{ input: logo, left: offset, top: offset }]).png().toBuffer();
   } catch { return null; }
 }
 
 // One bounded GET. Redirects are followed by hand so each hop is checked against
 // the item's host; fetch() keeps no cookies, and none are sent.
-async function fetchLimited(start, { fetchImpl, signal, allowed, accept }) {
+// A page is read only up to `limit` and then cut (truncate); an image over the
+// limit is refused.
+async function fetchLimited(start, { fetchImpl, signal, allowed, accept, limit = MAX_FETCH_BYTES, truncate = false }) {
   let url = new URL(start);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!allowed(url)) return null;
+    if (!(await allowed(url))) return null;
     const response = await fetchImpl(url, { redirect: 'manual', signal, credentials: 'omit', headers: { accept, 'user-agent': 'streamdock-ai-icons' } });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location');
@@ -218,23 +234,26 @@ async function fetchLimited(start, { fetchImpl, signal, allowed, accept }) {
     }
     if (!response.ok) { await response.body?.cancel().catch(() => {}); return null; }
     const declared = Number(response.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > MAX_FETCH_BYTES) { await response.body?.cancel().catch(() => {}); return null; }
+    if (!truncate && Number.isFinite(declared) && declared > limit) { await response.body?.cancel().catch(() => {}); return null; }
     const chunks = [];
     let total = 0;
     if (response.body) {
       for await (const chunk of response.body) {
         total += chunk.length;
-        if (total > MAX_FETCH_BYTES) return null;
         chunks.push(Buffer.from(chunk));
+        if (total > limit) {
+          if (!truncate) return null;
+          break; // leaving the loop cancels the rest of the body
+        }
       }
     }
-    return { url, type: String(response.headers.get('content-type') || ''), body: Buffer.concat(chunks) };
+    return { url, type: String(response.headers.get('content-type') || ''), body: Buffer.concat(chunks).subarray(0, limit) };
   }
   return null;
 }
 
 /** Icon links in a page, best first: apple-touch-icon, then the largest declared icon. */
-export function iconLinks(html, base) {
+export function iconLinks(html, base, preferred = () => false) {
   const links = [];
   // Only the head is read, and a tag may not contain '<', so a hostile page
   // cannot make this scan slow (each '<link' attempt stops at the next '<').
@@ -257,31 +276,69 @@ export function iconLinks(html, base) {
     const svg = /svg/i.test(attr('type') || '') || /\.svg(?:$|\?)/i.test(url.pathname);
     links.push({ url, rank: touch ? 1000 + size : svg ? 900 : size });
   }
-  return links.sort((a, b) => b.rank - a.rank).map(link => link.url);
+  // Equal quality: the preferred (same-site) link first.
+  return links.sort((a, b) => b.rank - a.rank || Number(preferred(b.url)) - Number(preferred(a.url))).map(link => link.url);
+}
+
+
+// Addresses an icon on another host may not resolve to: loopback, private,
+// link-local, CGNAT, unique-local, unspecified, multicast and reserved ranges, and the
+// IPv4-compatible (::/96) IPv6 form. The IPv4-translated form is refused in publicAddress.
+const NON_PUBLIC = new net.BlockList();
+for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) NON_PUBLIC.addSubnet(address, prefix, 'ipv4');
+for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['::', 96]]) NON_PUBLIC.addSubnet(address, prefix, 'ipv6');
+
+/** True only for a public unicast address. BlockList judges IPv4-mapped IPv6 (::ffff:a.b.c.d) by the IPv4 rules. */
+export function publicAddress(address) {
+  const ip = String(address || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const family = net.isIP(ip);
+  // ::ffff:0:a.b.c.d (IPv4-translated) is not matched by BlockList; nothing public uses it.
+  if (family === 0 || ip.startsWith('::ffff:0:')) return false;
+  return !NON_PUBLIC.check(ip, family === 4 ? 'ipv4' : 'ipv6');
 }
 
 const recognised = async body => (imageKind(body) && (imageKind(body) !== 'ico' || decodeIco(body)) ? body : null);
+const defaultLookup = host => dns.promises.lookup(host, { all: true, verbatim: true });
 
 /**
  * A favicon for an http(s) origin: the first candidate that decode() accepts
  * (by default the raw bytes of a recognised image), or null. An undecodable
  * candidate falls through to the next one.
+ *
+ * The page itself is read only from the link's host. Icon requests (page links,
+ * /favicon.ico and their redirects) may also go to another host the site points
+ * at, but only over https on port 443, to a name (not an IP literal) whose every
+ * address is public. The address is checked before the request; a name that
+ * changes its answer in between (DNS rebinding) is not caught, which is why the
+ * request is a cookie-less GET whose answer is only ever drawn.
  */
-export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETCH_TIMEOUT_MS, decode = recognised } = {}) {
+export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETCH_TIMEOUT_MS, decode = recognised, lookup = defaultLookup } = {}) {
   const home = new URL(origin);
   if (home.protocol !== 'http:' && home.protocol !== 'https:') return null;
   const host = home.hostname.toLowerCase();
   const bare = host.startsWith('www.') ? host.slice(4) : host;
-  // The item's own host (with or without "www.") and port, and nothing else. An
-  // https link never leads to plain http. Addresses are not filtered: the host is
-  // the user's own link, the request is a cookie-less GET, and the answer is only drawn.
-  const allowed = url => (url.protocol === 'https:' || (url.protocol === 'http:' && home.protocol === 'http:')) &&
+  // The item's own host (with or without "www.") and port. An https link never
+  // leads to plain http. Its addresses are not filtered: it is the user's own link.
+  const sameSite = url => (url.protocol === 'https:' || (url.protocol === 'http:' && home.protocol === 'http:')) &&
     !url.username && !url.password && url.port === home.port && [bare, `www.${bare}`].includes(url.hostname.toLowerCase());
+  const otherShape = url => url.protocol === 'https:' && url.port === '' && !url.username && !url.password && !net.isIP(url.hostname.replace(/^\[|\]$/g, ''));
+  const otherHost = async url => {
+    if (!otherShape(url)) return false;
+    try {
+      const addresses = await lookup(url.hostname);
+      return Array.isArray(addresses) && addresses.length > 0 && addresses.every(entry => publicAddress(entry?.address));
+    } catch { return false; }
+  };
+  const iconAllowed = async url => sameSite(url) || otherHost(url);
   const signal = AbortSignal.timeout(timeoutMs);
   const candidates = [];
   try {
-    const page = await fetchLimited(home, { fetchImpl, signal, allowed, accept: 'text/html' });
-    if (page && /html/i.test(page.type)) candidates.push(...iconLinks(page.body.toString('utf8'), page.url).filter(allowed).slice(0, MAX_CANDIDATES - 1));
+    // Only the head is used, so a large page is read only up to that point.
+    const page = await fetchLimited(home, { fetchImpl, signal, allowed: sameSite, accept: 'text/html', limit: MAX_HEAD_CHARS, truncate: true });
+    if (page && /html/i.test(page.type)) {
+      candidates.push(...iconLinks(page.body.toString('utf8'), page.url, sameSite).filter(url => sameSite(url) || otherShape(url)).slice(0, MAX_CANDIDATES - 1));
+    }
   } catch { /* Fall back to /favicon.ico. */ }
   candidates.push(new URL('/favicon.ico', home));
   const seen = new Set();
@@ -289,7 +346,7 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
     if (seen.has(url.href)) continue;
     seen.add(url.href);
     try {
-      const icon = await fetchLimited(url, { fetchImpl, signal, allowed, accept: 'image/*' });
+      const icon = await fetchLimited(url, { fetchImpl, signal, allowed: iconAllowed, accept: 'image/*' });
       const result = icon?.body.length ? await decode(icon.body) : null;
       if (result) return result;
     } catch { if (signal.aborted) return null; }
@@ -361,7 +418,8 @@ export function createShortcutIcons({
   }
 
   async function siteIcon(origin) {
-    const base = `site-${sha(origin).slice(0, 32)}`;
+    // v2 (#47 review): cross-host icons and the new plate; older entries and misses are ignored.
+    const base = `site2-${sha(origin).slice(0, 32)}`;
     const fresh = await readCache(`${base}.png`, SITE_TTL_MS);
     if (fresh) return fresh;
     if (await readCache(`${base}.miss`, SITE_MISS_TTL_MS)) return null;

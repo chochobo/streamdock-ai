@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readdir, rm, symlink } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { iconSource, decodeIco, normalizeIcon, iconLinks, fetchFavicon, createShortcutIcons, ICON_PX } from '../src/shortcut-icons.mjs';
+import { iconSource, decodeIco, publicAddress, normalizeIcon, iconLinks, fetchFavicon, createShortcutIcons, ICON_PX } from '../src/shortcut-icons.mjs';
 
 const solid = (size, color = { r: 200, g: 30, b: 30, alpha: 1 }) => sharp({ create: { width: size, height: size, channels: 4, background: color } }).png().toBuffer();
 async function ico(entries) {
@@ -154,7 +154,8 @@ test('pictures are re-encoded to a square PNG; unsafe SVG and unknown data are r
   assert.equal(await normalizeIcon(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20)]), sharp), null, 'a broken PNG');
   const plated = await normalizeIcon(await solid(16), sharp, { backdrop: true });
   const { data } = await sharp(plated).raw().toBuffer({ resolveWithObject: true });
-  assert.equal(data[(64 * ICON_PX + 8) * 4], 0xf4, 'favicons sit on a light plate');
+  assert.equal(data[(64 * ICON_PX + 14) * 4], 0xf4, 'favicons sit on a light plate');
+  assert.equal(data[(64 * ICON_PX + 8) * 4 + 3], 0, 'the plate is inset like an app icon body');
 });
 
 test('page icon links: apple-touch-icon first, then the largest, relative to the page', () => {
@@ -338,25 +339,76 @@ test('favicon: an undecodable candidate falls through to the next; large SVGs re
   assert.deepEqual(requests.map(r => r.url), ['/', '/broken.png', '/huge.png', '/favicon.ico']);
 });
 
-test('favicon: https never leads to http; only this host, its www. twin, and its port', async () => {
-  const icon = await solid(16);
+// A mock network: url -> () => Response; anything else is 404. Records every request.
+function mockNet(pages) {
   const asked = [];
-  const pages = {
-    'https://example.test/': () => new Response('<link rel="apple-touch-icon" href="http://example.test/plain.png"><link rel="icon" sizes="96x96" href="https://cdn.example.test/cdn.png"><link rel="icon" sizes="64x64" href="https://example.test:8443/port.png"><link rel="icon" sizes="32x32" href="https://www.example.test/www.png">', { headers: { 'content-type': 'text/html' } }),
-    'https://www.example.test/www.png': () => new Response(icon),
-    'https://down.test/': () => new Response(null, { status: 302, headers: { location: 'http://down.test/' } }),
-    'https://down.test/favicon.ico': () => new Response(null, { status: 301, headers: { location: 'http://down.test/favicon.ico' } }),
-  };
   const fetchImpl = async url => { asked.push(String(url)); return (pages[String(url)] || (() => new Response(null, { status: 404 })))(); };
-  assert.ok((await fetchFavicon('https://example.test', { fetchImpl })).equals(icon));
-  assert.deepEqual(asked, ['https://example.test/', 'https://www.example.test/www.png'], 'http, other subdomains and other ports are never asked');
-  asked.length = 0;
-  assert.equal(await fetchFavicon('https://down.test', { fetchImpl }), null);
-  assert.deepEqual(asked, ['https://down.test/', 'https://down.test/favicon.ico'], 'redirects to http are not followed');
-  asked.length = 0;
-  const wwwPage = { 'https://www.twin.test/': () => new Response(null, { status: 404 }), 'https://www.twin.test/favicon.ico': () => new Response(null, { status: 301, headers: { location: 'https://twin.test/favicon.ico' } }), 'https://twin.test/favicon.ico': () => new Response(icon) };
-  assert.ok((await fetchFavicon('https://www.twin.test', { fetchImpl: async url => { asked.push(String(url)); return (wwwPage[String(url)] || (() => new Response(null, { status: 404 })))(); } })).equals(icon));
-  assert.deepEqual(asked, ['https://www.twin.test/', 'https://www.twin.test/favicon.ico', 'https://twin.test/favicon.ico'], 'www. and the bare host are the same site');
+  return { asked, fetchImpl };
+}
+const redirect = location => () => new Response(null, { status: 302, headers: { location } });
+const noLookup = async () => { throw new Error('no DNS in this test'); };
+
+test('favicon: on the link host, https never leads to http; www. twin allowed; other ports refused', async () => {
+  const icon = await solid(16);
+  const net1 = mockNet({
+    'https://example.test/': () => new Response('<link rel="apple-touch-icon" href="http://example.test/plain.png"><link rel="icon" sizes="64x64" href="https://example.test:8443/port.png"><link rel="icon" sizes="32x32" href="https://www.example.test/www.png">', { headers: { 'content-type': 'text/html' } }),
+    'https://www.example.test/www.png': () => new Response(icon),
+  });
+  assert.ok((await fetchFavicon('https://example.test', { fetchImpl: net1.fetchImpl, lookup: noLookup })).equals(icon));
+  assert.deepEqual(net1.asked, ['https://example.test/', 'https://www.example.test/www.png'], 'http and other ports are never asked');
+  const net2 = mockNet({ 'https://down.test/': redirect('http://down.test/'), 'https://down.test/favicon.ico': redirect('http://down.test/favicon.ico') });
+  assert.equal(await fetchFavicon('https://down.test', { fetchImpl: net2.fetchImpl, lookup: noLookup }), null);
+  assert.deepEqual(net2.asked, ['https://down.test/', 'https://down.test/favicon.ico'], 'redirects to http are not followed');
+  const net3 = mockNet({ 'https://www.twin.test/favicon.ico': redirect('https://twin.test/favicon.ico'), 'https://twin.test/favicon.ico': () => new Response(icon) });
+  assert.ok((await fetchFavicon('https://www.twin.test', { fetchImpl: net3.fetchImpl, lookup: noLookup })).equals(icon));
+  assert.deepEqual(net3.asked, ['https://www.twin.test/', 'https://www.twin.test/favicon.ico', 'https://twin.test/favicon.ico']);
+});
+
+test('favicon: icons may come from another host the site points to, only over https:443 to public addresses', async () => {
+  const icon = await solid(16);
+  const dnsTable = { 'static.cdn.test': ['142.250.1.1', '2607:f8b0::1'], 'private.cdn.test': ['10.0.0.5'], 'mixed.cdn.test': ['142.250.1.1', '127.0.0.1'], 'mapped.cdn.test': ['::ffff:192.168.1.1'] };
+  const lookups = [];
+  const lookup = async host => { lookups.push(host); if (/^[\d.]+$|:/.test(host)) return [{ address: host.replace(/^\[|\]$/g, ''), family: host.includes(':') ? 6 : 4 }]; if (!dnsTable[host]) throw new Error('ENOTFOUND'); return dnsTable[host].map(address => ({ address, family: address.includes(':') ? 6 : 4 })); };
+  // Gmail's case: /favicon.ico redirects to a static host.
+  const mail = mockNet({ 'https://mail.test/favicon.ico': redirect('https://static.cdn.test/gmail.ico'), 'https://static.cdn.test/gmail.ico': () => new Response(icon) });
+  assert.ok((await fetchFavicon('https://mail.test', { fetchImpl: mail.fetchImpl, lookup })).equals(icon));
+  assert.deepEqual(mail.asked, ['https://mail.test/', 'https://mail.test/favicon.ico', 'https://static.cdn.test/gmail.ico']);
+  // Refused: plain http, another port, an IP literal, private / mixed / mapped-private answers, an unknown name.
+  for (const target of ['http://static.cdn.test/x.ico', 'https://static.cdn.test:8443/x.ico', 'https://142.250.1.1/x.ico', 'https://[2607:f8b0::1]/x.ico',
+    'https://private.cdn.test/x.ico', 'https://mixed.cdn.test/x.ico', 'https://mapped.cdn.test/x.ico', 'https://unknown.cdn.test/x.ico']) {
+    const site = mockNet({ 'http://site.test/favicon.ico': redirect(target), [target]: () => new Response(icon) });
+    assert.equal(await fetchFavicon('http://site.test', { fetchImpl: site.fetchImpl, lookup }), null, target);
+    assert.ok(!site.asked.includes(target), `${target} is never requested`);
+  }
+  // A page link to another host is used the same way, and loses a tie to the site's own link.
+  const page = mockNet({
+    'https://shop.test/': () => new Response('<link rel="icon" sizes="32x32" href="https://static.cdn.test/a.png"><link rel="icon" sizes="32x32" href="/own.png"><link rel="icon" sizes="64x64" href="https://static.cdn.test/big.png">', { headers: { 'content-type': 'text/html' } }),
+    'https://static.cdn.test/big.png': () => new Response('broken'),
+    'https://shop.test/own.png': () => new Response(icon),
+  });
+  assert.ok((await fetchFavicon('https://shop.test', { fetchImpl: page.fetchImpl, lookup })).equals(icon));
+  assert.deepEqual(page.asked, ['https://shop.test/', 'https://static.cdn.test/big.png', 'https://shop.test/own.png'], 'better quality first; on a tie the own host wins');
+});
+
+test('favicon: the page itself is never read from another host', async () => {
+  const icon = await solid(16);
+  const lookup = async () => [{ address: '142.250.1.1', family: 4 }];
+  const site = mockNet({
+    'https://a.test/': redirect('https://b.test/'),
+    'https://b.test/': () => new Response('<link rel="icon" href="https://b.test/b.png">', { headers: { 'content-type': 'text/html' } }),
+    'https://a.test/favicon.ico': () => new Response(icon),
+  });
+  assert.ok((await fetchFavicon('https://a.test', { fetchImpl: site.fetchImpl, lookup })).equals(icon));
+  assert.deepEqual(site.asked, ['https://a.test/', 'https://a.test/favicon.ico']);
+});
+
+test('public addresses: private, loopback, link-local, CGNAT, ULA, multicast and mapped forms are not', () => {
+  for (const ip of ['8.8.8.8', '142.250.1.1', '2607:f8b0:4005::200e', '1.1.1.1']) assert.equal(publicAddress(ip), true, ip);
+  for (const ip of ['0.0.0.0', '10.1.2.3', '100.64.0.1', '100.127.255.255', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.0.1',
+    '224.0.0.1', '255.255.255.255', '::', '::1', 'fc00::1', 'fd12::1', 'fe80::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:c0a8:101',
+    '::127.0.0.1', '::ffff:0:10.0.0.1', '[::1]', 'fe80::1%en0', 'localhost', '', undefined]) assert.equal(publicAddress(ip), false, String(ip));
+  assert.equal(publicAddress('172.32.0.1'), true, 'just outside 172.16/12');
+  assert.equal(publicAddress('::ffff:8.8.8.8'), true, 'a mapped public address');
 });
 
 test('store: at most three pictures load at once, and a repeated lookup is not loaded twice', async t => {
@@ -380,4 +432,51 @@ test('store: at most three pictures load at once, and a repeated lookup is not l
   assert.ok(peak <= 3, `peak ${peak}`);
   assert.deepEqual(resolved.sort(), ['A', 'B', 'C', 'D', 'E'], 'each app resolved once');
   assert.equal(bundles.length, 5);
+});
+
+test('site plate: an app-icon-sized rounded square, the logo inset, small rasters enlarged crisply by whole factors', async () => {
+  // 16 px: left half red, right half blue.
+  const raw = Buffer.alloc(16 * 16 * 4);
+  for (let i = 0; i < 256; i++) raw.set(i % 16 < 8 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+  const small = await sharp(raw, { raw: { width: 16, height: 16, channels: 4 } }).png().toBuffer();
+  const plated = await normalizeIcon(small, sharp, { backdrop: true });
+  const { data } = await sharp(plated).raw().toBuffer({ resolveWithObject: true });
+  const px = (x, y) => Array.from(data.subarray((y * ICON_PX + x) * 4, (y * ICON_PX + x) * 4 + 4));
+  assert.deepEqual(px(11, 64)[3], 0, 'outside the 104 px body');
+  assert.deepEqual(px(13, 64), [0xf4, 0xf6, 0xf8, 255], 'plate');
+  assert.equal(px(12, 12)[3] < 128, true, 'rounded corner');
+  assert.deepEqual(px(31, 64), [0xf4, 0xf6, 0xf8, 255], 'logo starts 32 px in (64 px logo)');
+  assert.deepEqual(px(32, 64), [255, 0, 0, 255]);
+  assert.deepEqual(px(63, 64), [255, 0, 0, 255], 'nearest-neighbour: no blending at the colour edge');
+  assert.deepEqual(px(64, 64), [0, 0, 255, 255]);
+  assert.deepEqual(px(95, 64), [0, 0, 255, 255]);
+  assert.deepEqual(px(96, 64), [0xf4, 0xf6, 0xf8, 255]);
+  // 48 px has no whole factor that fits, so it is fitted smoothly to the same 64 px box.
+  const mid = await normalizeIcon(await solid(48), sharp, { backdrop: true });
+  const midData = (await sharp(mid).raw().toBuffer()).subarray((64 * ICON_PX + 31) * 4, (64 * ICON_PX + 33) * 4);
+  assert.deepEqual([midData[0], midData[4]], [0xf4, 200], '48 px logo spans the 64 px box from 32');
+});
+
+test('store: site cache entries from before the cross-host rule are ignored', async t => {
+  const { createHash } = await import('node:crypto');
+  const dir = await tempDir(t);
+  const cacheDir = path.join(dir, 'cache');
+  const icon = await solid(32);
+  const site = await serve(t, (req, res) => { if (req.url === '/favicon.ico') { res.writeHead(200); res.end(icon); } else { res.writeHead(404); res.end(); } });
+  await mkdir(cacheDir, { recursive: true });
+  await writeFile(path.join(cacheDir, `site-${createHash('sha256').update(site.origin).digest('hex').slice(0, 32)}.miss`), 'old');
+  const icons = createShortcutIcons({ cacheDir, sharp, apps: false });
+  assert.match(await eventually(() => icons.iconFor({ type: 'url', url: `${site.origin}/` })), /^[a-f0-9]{16}$/);
+  assert.ok(site.requests.some(r => r.url === '/favicon.ico'), 'an old 1-day miss does not block the fetch');
+});
+
+test('favicon: a page larger than the size limit is still read for its head links', async t => {
+  const icon = await solid(16);
+  const { origin, requests } = await serve(t, (req, res) => {
+    if (req.url === '/') { const page = `<head><link rel="icon" href="/i.png">${' '.repeat(1_000_000)}</head>`; res.writeHead(200, { 'content-type': 'text/html', 'content-length': String(Buffer.byteLength(page)) }); res.end(page); }
+    else if (req.url === '/i.png') { res.writeHead(200); res.end(icon); }
+    else { res.writeHead(404); res.end(); }
+  });
+  assert.ok((await fetchFavicon(origin)).equals(icon));
+  assert.deepEqual(requests.map(r => r.url), ['/', '/i.png']);
 });
