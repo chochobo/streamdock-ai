@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readdir, rm, symlink } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { iconSource, pngFromIco, normalizeIcon, iconLinks, fetchFavicon, createShortcutIcons, ICON_PX } from '../src/shortcut-icons.mjs';
+import { iconSource, decodeIco, normalizeIcon, iconLinks, fetchFavicon, createShortcutIcons, ICON_PX } from '../src/shortcut-icons.mjs';
 
 const solid = (size, color = { r: 200, g: 30, b: 30, alpha: 1 }) => sharp({ create: { width: size, height: size, channels: 4, background: color } }).png().toBuffer();
 async function ico(entries) {
@@ -22,7 +22,21 @@ async function ico(entries) {
   });
   return Buffer.concat([header, ...entries.map(entry => entry.data)]);
 }
-const fakeBmp = width => { const data = Buffer.alloc(40 + width * width * 4); data.writeUInt32LE(40, 0); return data; };
+// An ICO BMP entry: header, bottom-up BGR(A) rows, then the 1-bit AND mask.
+// pixel(x, y) -> [r, g, b, a] with y counted from the top; masked(x, y) -> transparent.
+function bmp(width, height, bpp, pixel, masked = () => false, { mask = true, header = {} } = {}) {
+  const stride = Math.ceil((width * bpp) / 32) * 4, maskStride = Math.ceil(width / 32) * 4;
+  const data = Buffer.alloc(40 + stride * height + (mask ? maskStride * height : 0));
+  data.writeUInt32LE(header.size ?? 40, 0); data.writeInt32LE(header.width ?? width, 4); data.writeInt32LE(header.height ?? height * 2, 8);
+  data.writeUInt16LE(1, 12); data.writeUInt16LE(header.bpp ?? bpp, 14); data.writeUInt32LE(header.compression ?? 0, 16);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const [r, g, b, a] = pixel(x, y), at = 40 + (height - 1 - y) * stride + x * (bpp / 8);
+    data[at] = b; data[at + 1] = g; data[at + 2] = r; if (bpp === 32) data[at + 3] = a;
+    if (mask && masked(x, y)) data[40 + stride * height + (height - 1 - y) * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+  }
+  return data;
+}
+const rgba = icon => Array.from({ length: icon.width * icon.height }, (_, i) => Array.from(icon.raw.subarray(i * 4, i * 4 + 4)));
 const meta = buffer => sharp(buffer).metadata();
 async function tempDir(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'streamdock-icons-'));
@@ -59,12 +73,62 @@ test('each shortcut kind maps to one picture source; the icon field wins', () =>
   assert.equal(iconSource({ type: 'url', url: 'not a url' }), null);
 });
 
-test('ICO: the largest PNG entry is used and BMP entries are skipped', async () => {
+test('ICO: the largest entry wins, PNG or BMP; a PNG wins a tie', async () => {
   const small = await solid(16), large = await solid(48);
-  assert.ok(pngFromIco(await ico([{ width: 32, data: fakeBmp(32) }, { width: 16, data: small }, { width: 48, data: large }])).equals(large));
-  assert.equal(pngFromIco(await ico([{ width: 32, data: fakeBmp(32) }])), null, 'BMP-only icons give no picture');
-  assert.equal(pngFromIco(Buffer.from([0, 0, 1, 0, 5, 0])), null, 'a directory past the end is refused');
-  assert.equal(pngFromIco(Buffer.from('nope')), null);
+  const red = () => [255, 0, 0, 255];
+  assert.ok(decodeIco(await ico([{ width: 32, data: bmp(32, 32, 32, red) }, { width: 16, data: small }, { width: 48, data: large }])).png.equals(large));
+  const biggerBmp = decodeIco(await ico([{ width: 16, data: small }, { width: 64, data: bmp(64, 64, 32, red) }]));
+  assert.deepEqual([biggerBmp.width, biggerBmp.height, biggerBmp.png], [64, 64, undefined]);
+  assert.ok(decodeIco(await ico([{ width: 32, data: bmp(32, 32, 32, red) }, { width: 32, data: await solid(32) }])).png, 'PNG wins a tie');
+  assert.equal(decodeIco(Buffer.from([0, 0, 1, 0, 5, 0])), null, 'a directory past the end is refused');
+  assert.equal(decodeIco(Buffer.from('nope')), null);
+});
+
+test('ICO BMP: rows are bottom-up, colors BGR, alpha kept; all-zero alpha and 24-bit use the AND mask', async () => {
+  // Top-left red, the rest of the top row green, everything below blue.
+  const color = (x, y) => y === 0 ? (x === 0 ? [255, 0, 0] : [0, 255, 0]) : [0, 0, 255];
+  const alpha32 = decodeIco(await ico([{ width: 3, data: bmp(3, 2, 32, (x, y) => [...color(x, y), x === 2 ? 128 : 255]) }]));
+  assert.deepEqual(rgba(alpha32), [[255, 0, 0, 255], [0, 255, 0, 255], [0, 255, 0, 128], [0, 0, 255, 255], [0, 0, 255, 255], [0, 0, 255, 128]]);
+  const masked = (x, y) => x === 1 && y === 1;
+  const zeroAlpha = decodeIco(await ico([{ width: 3, data: bmp(3, 2, 32, (x, y) => [...color(x, y), 0], masked) }]));
+  assert.deepEqual(rgba(zeroAlpha).map(p => p[3]), [255, 255, 255, 255, 0, 255], 'alpha all zero: the mask decides');
+  const noMask = decodeIco(await ico([{ width: 3, data: bmp(3, 2, 32, (x, y) => [...color(x, y), 0], masked, { mask: false }) }]));
+  assert.deepEqual(rgba(noMask).map(p => p[3]), [255, 255, 255, 255, 255, 255], 'no mask: opaque');
+  const cutMask = decodeIco(await ico([{ width: 3, data: bmp(3, 2, 32, (x, y) => [...color(x, y), 0], () => true).subarray(0, -1) }]));
+  assert.deepEqual(rgba(cutMask).map(p => p[3]), [255, 255, 255, 255, 255, 255], 'an incomplete mask is not used'); 
+  const rgb24 = decodeIco(await ico([{ width: 3, data: bmp(3, 2, 24, color, masked) }]));
+  assert.deepEqual(rgba(rgb24), [[255, 0, 0, 255], [0, 255, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 255, 0], [0, 0, 255, 255]], '24-bit rows are padded to 4 bytes');
+  const png = await normalizeIcon(await ico([{ width: 3, data: bmp(3, 2, 32, (x, y) => [...color(x, y), 255]) }]), sharp);
+  assert.deepEqual([(await meta(png)).format, (await meta(png)).width], ['png', ICON_PX]);
+});
+
+test('ICO BMP: malformed or unsupported entries give no picture', async () => {
+  const red = () => [255, 0, 0, 255];
+  const bad = [
+    ['paletted 8-bit', bmp(4, 4, 32, red, undefined, { header: { bpp: 8 } })],
+    ['compressed', bmp(4, 4, 32, red, undefined, { header: { compression: 3 } })],
+    ['odd ICO height', bmp(4, 4, 32, red, undefined, { header: { height: 7 } })],
+    ['negative height', bmp(4, 4, 32, red, undefined, { header: { height: -8 } })],
+    ['zero width', bmp(4, 4, 32, red, undefined, { header: { width: 0 } })],
+    ['wider than 256', bmp(257, 1, 32, red)],
+    ['taller than 256', bmp(1, 257, 32, red)],
+    ['header past the end', bmp(4, 4, 32, red, undefined, { header: { size: 1_000_000 } })],
+    ['header too small', bmp(4, 4, 32, red, undefined, { header: { size: 12 } })],
+    ['pixels cut short', bmp(4, 4, 32, red).subarray(0, 60)],
+    ['claims more rows than it holds', bmp(4, 4, 32, red, undefined, { mask: false, header: { height: 16 } })],
+    ['tiny', Buffer.alloc(20)],
+  ];
+  for (const [name, data] of bad) {
+    assert.equal(decodeIco(await ico([{ width: 4, data }])), null, name);
+    assert.equal(await normalizeIcon(await ico([{ width: 4, data }]), sharp), null, name);
+  }
+  // An entry whose data runs past the end of the file is ignored.
+  const file = await ico([{ width: 4, data: bmp(4, 4, 32, red) }]);
+  const pastEnd = Buffer.from(file); pastEnd.writeUInt32LE(file.length, 6 + 12);
+  assert.equal(decodeIco(pastEnd), null);
+  // A broken big entry falls through to a readable smaller one.
+  const fallback = decodeIco(await ico([{ width: 64, data: bmp(4, 4, 32, red, undefined, { header: { bpp: 8 } }) }, { width: 4, data: bmp(4, 4, 32, red) }]));
+  assert.equal(fallback.width, 4);
 });
 
 test('pictures are re-encoded to a square PNG; unsafe SVG and unknown data are refused', async () => {

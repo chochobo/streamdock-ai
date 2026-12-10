@@ -83,7 +83,7 @@ chmod 600 "$HOME/.config/streamdock-ai/shortcuts.json"
 | `url` (`mailto`) | 앱에 들어 있는 편지 봉투 기호 |
 | `text`·`command`·`system` | 없음(글자 키). `text`·`command`는 `icon`으로 줄 수 있습니다 |
 
-- **`icon`(선택)**: 이미지 파일의 절대 경로(`"/Users/나/Pictures/build.png"`). 있으면 자동 아이콘 대신 씁니다. PNG·JPEG·GIF·WebP·SVG·ICO(안에 PNG가 든 것)를 읽습니다. `~`나 상대 경로는 항목 형식 오류로 건너뜁니다. 파일이 없거나, 심볼릭 링크이거나, 일반 파일이 아니거나, 1MB가 넘으면 그 항목은 아이콘 없이 글자 키로 나옵니다
+- **`icon`(선택)**: 이미지 파일의 절대 경로(`"/Users/나/Pictures/build.png"`). 있으면 자동 아이콘 대신 씁니다. PNG·JPEG·GIF·WebP·SVG·ICO를 읽습니다. `~`나 상대 경로는 항목 형식 오류로 건너뜁니다. 파일이 없거나, 심볼릭 링크이거나, 일반 파일이 아니거나, 1MB가 넘으면 그 항목은 아이콘 없이 글자 키로 나옵니다
 - 길게 눌러야 하는 명령 키는 아이콘 위쪽에 호박색 띠가 남습니다
 - 아이콘은 처음에 글자 키로 먼저 그리고, 준비되면 몇 초 안에 아이콘으로 바뀝니다. 아이콘을 기다리느라 키가 늦게 뜨지 않습니다
 - 캐시: `~/Library/Caches/streamdock-ai/icons/`. 앱 아이콘은 앱 경로와 수정 시각 기준이라 앱이 업데이트되면 새로 그립니다. 사이트 아이콘은 7일, 받지 못한 사이트는 1일 동안 다시 받지 않습니다. 이 폴더는 지워도 됩니다(다시 만듭니다)
@@ -96,7 +96,7 @@ chmod 600 "$HOME/.config/streamdock-ai/shortcuts.json"
 - `http`·`https` 링크의 **그 호스트에만** 보냅니다(`www.`가 붙거나 빠진 주소까지). 페이지가 다른 호스트(CDN 등)의 아이콘을 가리키면 그 아이콘은 받지 않습니다
 - 순서: 링크 호스트의 첫 페이지에서 `<link rel="apple-touch-icon">`·`<link rel="icon">`을 찾고, 없거나 못 읽으면 `/favicon.ico`
 - 쿠키를 보내지 않고, 응답 하나는 512KB까지, 리디렉션은 3번까지, 전체 6초 안에 끝나지 않으면 그만둡니다. `https`에서 `http`로 내려가는 리디렉션은 따르지 않습니다
-- ICO 파일은 안에 PNG가 든 것만 읽습니다. 옛 BMP 방식만 든 ICO(GitHub·Google 등의 `/favicon.ico`)는 글자 키가 됩니다
+- ICO 파일은 안에 든 그림 중 가장 큰 것을 씁니다. PNG와 24·32비트 BMP 방식을 읽고, 팔레트·압축 BMP나 256픽셀이 넘는 그림은 건너뜁니다
 - 사이트 아이콘은 어두운 키에서도 보이도록 밝은 바탕 위에 그립니다
 - 외부 조회를 끈 실행(`STREAMDOCK_FEATURE_NETWORK_DISABLED=1`)에서는 받지 않고 캐시에 있는 것만 씁니다. 아이콘 기능 전체는 `STREAMDOCK_SHORTCUT_ICONS_DISABLED=1`로 끌 수 있습니다
 

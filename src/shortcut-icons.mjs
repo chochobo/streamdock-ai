@@ -64,22 +64,74 @@ export function iconSource(item) {
   return null;
 }
 
-/** The largest PNG stored in an ICO file. BMP entries are skipped: sharp cannot decode them. */
-export function pngFromIco(buffer) {
+const MAX_BMP_SIDE = 256;
+
+// One BMP entry of an ICO: a BITMAPINFOHEADER (no file header), 24- or 32-bit
+// uncompressed pixels bottom-up, then a 1-bit AND (transparency) mask. The header
+// height counts both bitmaps, so it is twice the image height. Every size and
+// offset is checked before use; anything else (palettes, compression) is null.
+function decodeIcoBmp(data) {
+  if (data.length < 40) return null;
+  const headerSize = data.readUInt32LE(0);
+  if (headerSize < 40 || headerSize > data.length) return null;
+  const width = data.readInt32LE(4), doubled = data.readInt32LE(8);
+  const planes = data.readUInt16LE(12), bpp = data.readUInt16LE(14), compression = data.readUInt32LE(16), colors = data.readUInt32LE(32);
+  if (planes > 1 || compression !== 0 || (bpp !== 24 && bpp !== 32) || colors > 256) return null;
+  if (width < 1 || width > MAX_BMP_SIDE || doubled < 2 || doubled % 2 !== 0 || doubled / 2 > MAX_BMP_SIDE) return null;
+  const height = doubled / 2;
+  const pixels = headerSize + colors * 4;
+  const stride = Math.ceil((width * bpp) / 32) * 4;
+  const maskAt = pixels + stride * height, maskStride = Math.ceil(width / 32) * 4;
+  if (maskAt > data.length) return null;
+  const hasMask = maskAt + maskStride * height <= data.length;
+  const out = Buffer.alloc(width * height * 4);
+  let anyAlpha = false;
+  for (let y = 0; y < height; y++) {
+    const row = pixels + (height - 1 - y) * stride; // rows are stored bottom-up
+    for (let x = 0; x < width; x++) {
+      const src = row + x * (bpp / 8), dst = (y * width + x) * 4;
+      out[dst] = data[src + 2]; out[dst + 1] = data[src + 1]; out[dst + 2] = data[src];
+      out[dst + 3] = bpp === 32 ? data[src + 3] : 255;
+      if (bpp === 32 && data[src + 3]) anyAlpha = true;
+    }
+  }
+  // 24-bit entries, and 32-bit ones whose alpha is all zero, take transparency
+  // from the AND mask (bit set = transparent); without a mask they are opaque.
+  if (bpp === 24 || !anyAlpha) {
+    for (let y = 0; y < height; y++) {
+      const row = maskAt + (height - 1 - y) * maskStride;
+      for (let x = 0; x < width; x++) {
+        const transparent = hasMask && (data[row + (x >> 3)] & (0x80 >> (x & 7))) !== 0;
+        out[(y * width + x) * 4 + 3] = transparent ? 0 : 255;
+      }
+    }
+  }
+  return { raw: out, width, height };
+}
+
+/**
+ * The largest picture in an ICO file: { png } for a PNG entry, { raw, width, height }
+ * (RGBA) for a 24/32-bit BMP entry, or null. sharp cannot read ICO itself.
+ */
+export function decodeIco(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 6 || buffer.readUInt16LE(0) !== 0 || buffer.readUInt16LE(2) !== 1) return null;
   const count = buffer.readUInt16LE(4);
   if (!count || 6 + count * 16 > buffer.length) return null;
-  let best = null;
+  const entries = [];
   for (let i = 0; i < count; i++) {
     const at = 6 + i * 16;
     const size = buffer.readUInt32LE(at + 8), offset = buffer.readUInt32LE(at + 12);
-    if (size < PNG_SIGNATURE.length || offset + size > buffer.length) continue;
-    const data = buffer.subarray(offset, offset + size);
-    if (!data.subarray(0, 8).equals(PNG_SIGNATURE)) continue;
-    const width = buffer[at] || 256;
-    if (!best || width > best.width) best = { width, data };
+    if (size < 8 || offset < 6 + count * 16 || offset + size > buffer.length) continue;
+    entries.push({ width: buffer[at] || 256, data: buffer.subarray(offset, offset + size) });
   }
-  return best ? Buffer.from(best.data) : null;
+  // Largest first; a PNG wins a tie. Unreadable entries fall through to the next.
+  entries.sort((a, b) => b.width - a.width || Number(b.data.subarray(0, 8).equals(PNG_SIGNATURE)) - Number(a.data.subarray(0, 8).equals(PNG_SIGNATURE)));
+  for (const entry of entries) {
+    if (entry.data.subarray(0, 8).equals(PNG_SIGNATURE)) return { png: Buffer.from(entry.data) };
+    const bmp = decodeIcoBmp(entry.data);
+    if (bmp) return bmp;
+  }
+  return null;
 }
 
 // SVG is accepted only when it cannot pull in anything else: no external
@@ -106,13 +158,19 @@ function imageKind(buffer) {
 /** Decode any supported picture and re-encode it as a square PNG; null if unreadable. */
 export async function normalizeIcon(buffer, sharp, { backdrop = false } = {}) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
-  let input = buffer;
+  let input = buffer, options = {};
   const kind = imageKind(buffer);
   if (!kind) return null;
-  if (kind === 'ico') { input = pngFromIco(buffer); if (!input) return null; }
+  if (kind === 'svg') options = { density: 288 };
+  if (kind === 'ico') {
+    const icon = decodeIco(buffer);
+    if (!icon) return null;
+    if (icon.png) input = icon.png;
+    else { input = icon.raw; options = { raw: { width: icon.width, height: icon.height, channels: 4 } }; }
+  }
   try {
     const inner = backdrop ? 96 : ICON_PX;
-    const fitted = await sharp(input, { failOn: 'error', limitInputPixels: 4_194_304, density: kind === 'svg' ? 288 : undefined })
+    const fitted = await sharp(input, { failOn: 'error', limitInputPixels: 4_194_304, ...options })
       .resize(inner, inner, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
     if (!backdrop) return fitted;
     // Favicons are often dark marks on transparency; a light tile keeps them visible on the dark key.
@@ -198,8 +256,8 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
     try {
       const icon = await fetchLimited(url, { fetchImpl, signal, allowed, accept: 'image/*' });
       const kind = icon?.body.length ? imageKind(icon.body) : null;
-      // An ICO holding only BMP images is skipped like any unreadable candidate.
-      if (kind && (kind !== 'ico' || pngFromIco(icon.body))) return icon.body;
+      // An ICO with no readable entry is skipped like any unreadable candidate.
+      if (kind && (kind !== 'ico' || decodeIco(icon.body))) return icon.body;
     } catch { if (signal.aborted) return null; }
   }
   return null;
