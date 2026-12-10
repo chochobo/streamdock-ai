@@ -133,6 +133,14 @@ struct ShortcutsDocument {
         for (index, item) in items.enumerated() where item.isEditable {
             for problem in ShortcutsValidation.problems(item.raw) { result.append("\(index + 1)번 항목: \(problem)") }
         }
+        for grid in DeviceGrid.all {
+            var seen: [Int: Int] = [:]
+            for (index, item) in items.enumerated() where item.isEditable {
+                guard let place = item.place(on: grid), let at = grid.position(of: place) else { continue }
+                if let first = seen[at] { result.append("\(index + 1)번 항목: \(grid.name) \(place.page)쪽 \(place.row)줄 \(place.col)칸에 이미 \(first + 1)번 항목이 있습니다.") }
+                else { seen[at] = index }
+            }
+        }
         if result.isEmpty, let data = try? serialized(), data.count > ShortcutsLimits.maxBytes {
             result.append("파일이 \(ShortcutsLimits.maxBytes / 1000)KB를 넘습니다. 항목이나 문구를 줄이세요.")
         }
@@ -154,6 +162,13 @@ enum ShortcutsValidation {
         if let problem = textProblem(item["label"], name: "이름", max: ShortcutsLimits.maxLabel) { result.append(problem) }
         if item["caption"] != nil, let problem = textProblem(item["caption"], name: "설명", max: ShortcutsLimits.maxCaption, required: false) { result.append(problem) }
         if item["icon"] != nil, let problem = iconProblem(item["icon"]) { result.append(problem) }
+        if let place = item["place"] {
+            if let models = place as? [String: Any] {
+                for grid in DeviceGrid.all where models[grid.model] != nil && ShortcutPlacement.place(item, on: grid) == nil {
+                    result.append("\(grid.name) 위치가 올바르지 않습니다(잠긴 칸이거나 범위 밖).")
+                }
+            } else { result.append("위치(place) 형식이 올바르지 않습니다.") }
+        }
         guard let type = item["type"] as? String, ShortcutsLimits.types.contains(type) else {
             return result + ["종류가 올바르지 않습니다."]
         }
@@ -419,6 +434,204 @@ struct ShortcutsFile {
         }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else {
             throw ShortcutsFileError.unsafeDirectory
+        }
+    }
+}
+
+// MARK: - Placement (#51)
+
+/// A device's key grid as the shortcuts page uses it. Mirrors layoutFor() in
+/// src/device-profiles.mjs; test/fixtures/shortcut-placement.json pins both.
+struct DeviceGrid: Identifiable, Equatable {
+    let model: String
+    let name: String
+    let cols: Int
+    let rows: Int
+    /// Key indices (row-major from the top-left) that never hold a shortcut.
+    let locked: [Int]
+    var id: String { model }
+    /// Shortcut cells in row-major order; `cap` of them per page.
+    var content: [Int] { (0..<(cols * rows)).filter { !locked.contains($0) } }
+    var cap: Int { content.count }
+
+    static let xl = DeviceGrid(model: "xl", name: "XL", cols: 8, rows: 4, locked: [7, 15, 23, 29, 30, 31])
+    static let s293 = DeviceGrid(model: "293sv3", name: "293S", cols: 5, rows: 3, locked: [12, 13, 14])
+    static let all = [xl, s293]
+
+    /// What a locked key shows on the device instead of a shortcut.
+    func lockedName(_ index: Int) -> String {
+        switch index - cols * rows {
+        case -3: return "뒤로"
+        case -2: return "이전"
+        case -1: return "다음"
+        default: return "요약"
+        }
+    }
+
+    func position(of place: GridPlace) -> Int? {
+        guard (1...ShortcutPlacement.maxPages).contains(place.page), (1...rows).contains(place.row), (1...cols).contains(place.col),
+              let slot = content.firstIndex(of: (place.row - 1) * cols + (place.col - 1)) else { return nil }
+        return (place.page - 1) * cap + slot
+    }
+
+    func place(at position: Int) -> GridPlace {
+        let index = content[position % cap]
+        return GridPlace(page: position / cap + 1, row: index / cols + 1, col: index % cols + 1)
+    }
+}
+
+struct GridPlace: Equatable { var page: Int; var row: Int; var col: Int }
+
+enum ShortcutPlacement {
+    static let maxPages = 20
+
+    /// A JSON integer (1 and 1.0 both count, booleans do not), as Number.isInteger in the backend.
+    static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, !isJSONBool(number) else { return nil }
+        let double = number.doubleValue
+        guard double.rounded() == double, abs(double) < 1e9 else { return nil }
+        return Int(double)
+    }
+
+    /// The usable place of a raw item for one grid, ignoring other items.
+    static func place(_ item: [String: Any]?, on grid: DeviceGrid) -> GridPlace? {
+        guard let entry = (item?["place"] as? [String: Any])?[grid.model] as? [String: Any],
+              let page = integer(entry["page"]), let row = integer(entry["row"]), let col = integer(entry["col"]) else { return nil }
+        let place = GridPlace(page: page, row: row, col: col)
+        return grid.position(of: place) == nil ? nil : place
+    }
+
+    /// Mirror of placeShortcuts() in src/shortcut-placement.mjs. `keys` are in display order
+    /// with their raw item (nil for built-in keys, which carry no place).
+    static func arrange<Key: Hashable>(_ keys: [(key: Key, item: [String: Any]?)], on grid: DeviceGrid) -> (order: [Key?], misplaced: Int, auto: Set<Key>) {
+        var order: [Key?] = []
+        var auto: [Key] = []
+        var misplaced = 0
+        for (key, item) in keys {
+            let raw = item?["place"]
+            if let raw, !(raw is [String: Any]) { misplaced += 1; auto.append(key); continue }
+            guard let models = raw as? [String: Any], models[grid.model] != nil else { auto.append(key); continue }
+            guard let place = place(item, on: grid), let at = grid.position(of: place), at >= order.count || order[at] == nil else {
+                misplaced += 1; auto.append(key); continue
+            }
+            if at >= order.count { order += Array(repeating: nil, count: at - order.count + 1) }
+            order[at] = key
+        }
+        order += auto.map { Optional($0) }
+        return (order, misplaced, Set(auto))
+    }
+}
+
+extension ShortcutEntry {
+    func place(on grid: DeviceGrid) -> GridPlace? { ShortcutPlacement.place(fields, on: grid) }
+
+    /// Writes page/row/col for one model, keeping any other fields of that entry and other models.
+    /// nil removes the model's entry, and `place` itself once it is empty.
+    mutating func setPlace(_ place: GridPlace?, on grid: DeviceGrid) {
+        guard fields != nil else { return }
+        var models = fields?["place"] as? [String: Any] ?? [:]
+        if let place {
+            var entry = models[grid.model] as? [String: Any] ?? [:]
+            entry["page"] = place.page; entry["row"] = place.row; entry["col"] = place.col
+            models[grid.model] = entry
+        } else {
+            models[grid.model] = nil
+        }
+        set("place", models.isEmpty ? nil : models)
+    }
+}
+
+/// One key on the grid: a file item, or a built-in key the device adds.
+enum GridKey: Hashable { case item(UUID), builtin(String) }
+
+extension ShortcutsDocument {
+    /// Built-in keys, as SYSTEM_ACTIONS in src/shortcuts-config.mjs.
+    static let builtinKeys: [(system: String, label: String, caption: String)] = [
+        ("volume-up", "볼륨 +", "올리기"), ("volume-down", "볼륨 −", "내리기"), ("mute", "음소거", "전환"),
+        ("display-sleep", "화면끄기", "절전"), ("screensaver", "보호기", "시작"),
+    ]
+
+    /// Items the device shows: known type and valid (the backend skips the rest).
+    var shownItems: [ShortcutEntry] { items.filter { $0.isEditable && ShortcutsValidation.problems($0.raw).isEmpty } }
+
+    /// Built-in keys the device adds: switched on and not replaced by a file `system` item.
+    var shownBuiltins: [String] {
+        guard builtins else { return [] }
+        let own = Set(shownItems.filter { $0.type == "system" }.map { $0.string("system") })
+        return Self.builtinKeys.map(\.system).filter { !own.contains($0) }
+    }
+
+    /// Where every key lands on this grid, as the backend would draw it (notice keys aside).
+    func arrangement(on grid: DeviceGrid) -> (order: [GridKey?], misplaced: Int, auto: Set<GridKey>) {
+        let keys = shownItems.map { (key: GridKey.item($0.id), item: $0.fields) } + shownBuiltins.map { (key: GridKey.builtin($0), item: nil as [String: Any]?) }
+        return ShortcutPlacement.arrange(keys, on: grid)
+    }
+
+    /// Whether the user has placed anything on this grid.
+    func usesGrid(_ grid: DeviceGrid) -> Bool {
+        items.contains { $0.isEditable && ($0.fields?["place"] as? [String: Any])?[grid.model] != nil }
+    }
+
+    /// Writes the previewed position of every auto-placed key, so the grid shown is what is saved.
+    /// Built-in keys become `system` items (which replace the built-in). Returns built-in -> new item id.
+    @discardableResult
+    mutating func pinAll(on grid: DeviceGrid) -> [String: UUID] {
+        let arranged = arrangement(on: grid)
+        var created: [String: UUID] = [:]
+        for (position, key) in arranged.order.enumerated() {
+            guard let key, arranged.auto.contains(key) else { continue }
+            let place = grid.place(at: position)
+            switch key {
+            case .item(let id):
+                if let index = items.firstIndex(where: { $0.id == id }) { items[index].setPlace(place, on: grid) }
+            case .builtin(let system):
+                guard let builtin = Self.builtinKeys.first(where: { $0.system == system }) else { continue }
+                var entry = ShortcutEntry(type: "system")
+                entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system)
+                entry.setPlace(place, on: grid)
+                items.append(entry)
+                created[system] = entry.id
+            }
+        }
+        return created
+    }
+
+    /// The first cell no placed key holds, page by page.
+    func firstFreePlace(on grid: DeviceGrid) -> GridPlace? {
+        let taken = Set(shownItems.compactMap { $0.place(on: grid).flatMap(grid.position(of:)) })
+        return (0..<(ShortcutPlacement.maxPages * grid.cap)).first { !taken.contains($0) }.map(grid.place(at:))
+    }
+
+    /// Drops a key on a cell. The first edit on a grid pins every key first. A placed key
+    /// already there swaps into the source's old cell (or the first free one).
+    mutating func move(_ key: GridKey, to position: Int, on grid: DeviceGrid) {
+        var key = key
+        if !usesGrid(grid), case .builtin(let system) = key, let id = pinAll(on: grid)[system] { key = .item(id) }
+        else if !usesGrid(grid) { pinAll(on: grid) }
+        if case .builtin(let system) = key {
+            // A built-in shown after the grid was pinned (e.g. switched back on).
+            guard let builtin = Self.builtinKeys.first(where: { $0.system == system }) else { return }
+            var entry = ShortcutEntry(type: "system")
+            entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system)
+            items.append(entry)
+            key = .item(entry.id)
+        }
+        guard case .item(let id) = key, let source = items.firstIndex(where: { $0.id == id }) else { return }
+        let target = grid.place(at: position)
+        let old = items[source].place(on: grid)
+        if old == target { return }
+        let occupant = items.firstIndex { $0.id != id && $0.isEditable && $0.place(on: grid) == target }
+        items[source].setPlace(target, on: grid)
+        if let occupant { items[occupant].setPlace(old ?? firstFreePlace(on: grid), on: grid) }
+    }
+
+    /// Removes a page: its keys go back to automatic placement and later pages move up one.
+    mutating func deletePage(_ page: Int, on grid: DeviceGrid) {
+        for index in items.indices {
+            guard var place = items[index].place(on: grid), place.page >= page else { continue }
+            if place.page == page { items[index].setPlace(nil, on: grid); continue }
+            place.page -= 1
+            items[index].setPlace(place, on: grid)
         }
     }
 }

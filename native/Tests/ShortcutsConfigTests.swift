@@ -3,7 +3,7 @@ import Foundation
 @main struct ShortcutsConfigTests {
     static func main() throws {
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 4, "usage: test <fixture> <work-dir> <url-corpus>")
+        precondition(arguments.count == 5, "usage: test <fixture> <work-dir> <url-corpus> <placement-fixture>")
         let work = URL(fileURLWithPath: arguments[2], isDirectory: true)
         try sharedFixtureMatchesBackend(URL(fileURLWithPath: arguments[1]))
         try neverAcceptsWhatNodeSkips(URL(fileURLWithPath: arguments[3]))
@@ -13,6 +13,8 @@ import Foundation
         try invalidDataIsNotWritten(work.appendingPathComponent("invalid"))
         try readRules(work.appendingPathComponent("read"))
         try editing()
+        try placementMatchesBackend(URL(fileURLWithPath: arguments[4]))
+        placementEditing()
         print("Shortcuts config tests passed")
     }
 
@@ -221,6 +223,96 @@ import Foundation
         try write("{\"version\":1.0,\"builtins\":false}", to: file.url)
         let reloaded = try file.load()
         precondition(reloaded.document.builtins == false)
+    }
+
+    static func placementMatchesBackend(_ fixture: URL) throws {
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [String: Any]
+        let models = object["models"] as! [String: [String: Any]]
+        precondition(Set(models.keys) == Set(DeviceGrid.all.map(\.model)))
+        for grid in DeviceGrid.all {
+            let model = models[grid.model]!
+            precondition(model["cols"] as? Int == grid.cols && model["rows"] as? Int == grid.rows && model["locked"] as? [Int] == grid.locked, grid.model)
+        }
+        precondition(DeviceGrid.xl.cap == 26 && DeviceGrid.s293.cap == 12)
+        for entry in object["cases"] as! [[String: Any]] {
+            let name = entry["name"] as! String
+            let grid = DeviceGrid.all.first { $0.model == entry["model"] as! String }!
+            let raws = entry["items"] as! [[String: Any]]
+            let keys = raws.map { (key: $0["label"] as! String, item: Optional($0)) }
+            let result = ShortcutPlacement.arrange(keys, on: grid)
+            let expected = (entry["expected"] as! [Any]).map { $0 as? String }
+            precondition(result.order == expected, "\(name): \(result.order) != \(expected)")
+            precondition(result.misplaced == entry["misplaced"] as! Int, "\(name): misplaced \(result.misplaced)")
+            // The window refuses to save what the backend would have to move.
+            var document = ShortcutsDocument.empty()
+            document.builtins = false
+            document.items = raws.map(ShortcutEntry.init(raw:))
+            let problems = document.problems()
+            if result.misplaced > 0 { precondition(!problems.isEmpty, "\(name): expected a problem") }
+            else { precondition(problems.isEmpty, "\(name): \(problems)") }
+        }
+    }
+
+    static func placementEditing() {
+        let grid = DeviceGrid.xl
+        func app(_ label: String) -> ShortcutEntry {
+            var entry = ShortcutEntry(type: "app"); entry.set("label", label); entry.set("app", "Notes"); return entry
+        }
+        var document = ShortcutsDocument.empty()
+        document.items = [app("A"), app("B"), app("C")]
+        precondition(!document.usesGrid(grid))
+        let preview = document.arrangement(on: grid)
+        precondition(preview.order.count == 8 && preview.auto.count == 8, "3 items + 5 built-ins, all automatic")
+
+        // The first drag pins everything where the preview showed it, then moves the key.
+        let c = document.items[2].id
+        document.move(.item(c), to: 10, on: grid)
+        precondition(document.usesGrid(grid))
+        precondition(document.items.count == 8, "built-ins became system items")
+        let pinned = document.arrangement(on: grid)
+        precondition(pinned.auto.isEmpty, "the grid shown is what is saved")
+        precondition(pinned.order[10] == .item(c) && pinned.order[2] == nil, "C moved, its old cell is empty")
+        precondition(document.shownBuiltins.isEmpty)
+        precondition(document.problems().isEmpty, "\(document.problems())")
+
+        // Dropping on a placed key swaps the two.
+        let a = document.items[0].id
+        document.move(.item(a), to: 10, on: grid)
+        let swapped = document.arrangement(on: grid)
+        precondition(swapped.order[10] == .item(a) && swapped.order[0] == .item(c))
+
+        // Dragging a built-in on a fresh grid pins it as a system item at the drop cell.
+        var fresh = ShortcutsDocument.empty()
+        fresh.move(.builtin("mute"), to: 5, on: grid)
+        let mute = fresh.items.first { $0.string("system") == "mute" }
+        precondition(mute?.place(on: grid) == grid.place(at: 5) && fresh.shownBuiltins.isEmpty && fresh.items.count == 5)
+
+        // Unknown fields in a place entry and other models survive edits; unplacing removes only this model.
+        var entry = ShortcutEntry(raw: ["label": "x", "type": "app", "app": "Notes", "place": ["xl": ["page": 1, "row": 1, "col": 1, "note": "keep"], "293s": ["page": 9], "293sv3": ["page": 1, "row": 1, "col": 1]]] as [String: Any])
+        entry.setPlace(GridPlace(page: 2, row: 2, col: 2), on: grid)
+        let xl = (entry.fields?["place"] as? [String: Any])?["xl"] as? [String: Any]
+        precondition(xl?["note"] as? String == "keep" && xl?["page"] as? Int == 2 && (entry.fields?["place"] as? [String: Any])?["293s"] != nil)
+        entry.setPlace(nil, on: grid)
+        entry.setPlace(nil, on: .s293)
+        precondition((entry.fields?["place"] as? [String: Any])?.keys.sorted() == ["293s"])
+        var bare = ShortcutEntry(raw: ["label": "x", "type": "app", "app": "Notes", "place": ["xl": ["page": 1, "row": 1, "col": 1]]] as [String: Any])
+        bare.setPlace(nil, on: grid)
+        precondition(bare.fields?["place"] == nil, "an empty place is removed")
+
+        // Deleting a page sends its keys back to automatic placement and moves later pages up.
+        var pages = ShortcutsDocument.empty()
+        pages.builtins = false
+        pages.items = [app("p1"), app("p2"), app("p3")]
+        for (index, page) in [1, 2, 3].enumerated() { pages.items[index].setPlace(GridPlace(page: page, row: 1, col: 1), on: grid) }
+        pages.items[2].setPlace(GridPlace(page: 3, row: 1, col: 1), on: .s293)
+        pages.deletePage(2, on: grid)
+        precondition(pages.items[0].place(on: grid)?.page == 1 && pages.items[1].place(on: grid) == nil && pages.items[2].place(on: grid)?.page == 2)
+        precondition(pages.items[2].place(on: .s293)?.page == 3, "other models are untouched")
+
+        // A new item while the grid is in use gets the first free cell.
+        precondition(pages.firstFreePlace(on: grid) == GridPlace(page: 1, row: 1, col: 2))
+        precondition(DeviceGrid.xl.place(at: 26) == GridPlace(page: 2, row: 1, col: 1) && DeviceGrid.xl.place(at: 7) == GridPlace(page: 1, row: 2, col: 1))
+        precondition(DeviceGrid.xl.lockedName(29) == "뒤로" && DeviceGrid.xl.lockedName(7) == "요약")
     }
 
     static func editing() throws {
