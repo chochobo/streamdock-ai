@@ -1,5 +1,5 @@
 {
- "_comment": "Shared by test/shortcuts-config.test.mjs and native/Tests/ShortcutsConfigTests.swift (#48): both sides must agree on which items are valid.",
+ "_comment": "Shared by test/shortcuts-config.test.mjs and native/Tests/ShortcutsConfigTests.swift (#48). `valid` is what the backend decides (Node checks it). The settings window must agree, except where `swift` is false: there it is deliberately stricter and refuses something the backend accepts. It must never accept what the backend skips. `iconCases` follow the #47 icon rule; the Node test runs them only when the backend checks `icon`. `hostScalarRanges` are the non-ASCII letters the window allows in link hosts; Node checks every one parses.",
  "cases": [
   {
    "name": "app by name",
@@ -483,6 +483,421 @@
     "label",
     "x"
    ]
+  },
+  {
+   "name": "app with dash and combining mark",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "-́Notes"
+   }
+  },
+  {
+   "name": "command path with slash and combining mark",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "/́bin/ls"
+    ]
+   }
+  },
+  {
+   "name": "port over 65535",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com:99999/"
+   }
+  },
+  {
+   "name": "port 65535",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com:65535/"
+   }
+  },
+  {
+   "name": "port with leading zeros",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com:08080/"
+   }
+  },
+  {
+   "name": "port with plus",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com:+1/"
+   }
+  },
+  {
+   "name": "empty port",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com:/"
+   }
+  },
+  {
+   "name": "http without slashes",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "http:example.com"
+   }
+  },
+  {
+   "name": "https with one slash",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https:/example.com"
+   }
+  },
+  {
+   "name": "http without host",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "http://"
+   }
+  },
+  {
+   "name": "space in host",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://a b.com/"
+   }
+  },
+  {
+   "name": "bad IPv4",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://1.2.3.999/"
+   }
+  },
+  {
+   "name": "numeric last label",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://a.123/"
+   }
+  },
+  {
+   "name": "hex last label",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://a.0x/"
+   }
+  },
+  {
+   "name": "IPv4",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://192.168.0.1:8080/"
+   }
+  },
+  {
+   "name": "IPv6",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://[::1]:8080/"
+   }
+  },
+  {
+   "name": "bad IPv6",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://[zz]/"
+   }
+  },
+  {
+   "name": "userinfo",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://user:pw@example.com/a"
+   }
+  },
+  {
+   "name": "Hangul host",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://한국.kr/"
+   }
+  },
+  {
+   "name": "Greek host",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://αβγ.gr/"
+   }
+  },
+  {
+   "name": "Arabic digit host",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://٣.com/"
+   }
+  },
+  {
+   "name": "path with space",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://example.com/a b"
+   }
+  },
+  {
+   "name": "mailto only",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "mailto:"
+   }
+  },
+  {
+   "name": "percent in host",
+   "valid": true,
+   "swift": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://exa%41mple.com/"
+   }
+  },
+  {
+   "name": "single number host",
+   "valid": true,
+   "swift": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://999/"
+   }
+  },
+  {
+   "name": "host with star",
+   "valid": true,
+   "swift": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://*.com/"
+   }
   }
+ ],
+ "iconCases": [
+  {
+   "name": "absolute path",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/tmp/a.png"
+   }
+  },
+  {
+   "name": "missing file is fine",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/nonexistent/streamdock/a.png"
+   }
+  },
+  {
+   "name": "slash with combining mark",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/́x.png"
+   }
+  },
+  {
+   "name": "1024 graphemes",
+   "valid": true,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "relative",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "a.png"
+   }
+  },
+  {
+   "name": "tilde",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "~/a.png"
+   }
+  },
+  {
+   "name": "leading space",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": " /tmp/a.png"
+   }
+  },
+  {
+   "name": "trailing space",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/tmp/a.png "
+   }
+  },
+  {
+   "name": "empty",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": ""
+   }
+  },
+  {
+   "name": "number",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": 3
+   }
+  },
+  {
+   "name": "1025 graphemes",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "control",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "Notes",
+    "icon": "/tmp/a\u0007.png"
+   }
+  }
+ ],
+ "hostScalarRanges": [
+  [
+   192,
+   214
+  ],
+  [
+   216,
+   246
+  ],
+  [
+   248,
+   383
+  ],
+  [
+   913,
+   929
+  ],
+  [
+   931,
+   937
+  ],
+  [
+   945,
+   969
+  ],
+  [
+   1040,
+   1103
+  ],
+  [
+   12353,
+   12438
+  ],
+  [
+   12449,
+   12538
+  ],
+  [
+   12593,
+   12643
+  ],
+  [
+   12645,
+   12686
+  ],
+  [
+   19968,
+   40959
+  ],
+  [
+   44032,
+   55203
+  ]
  ]
 }

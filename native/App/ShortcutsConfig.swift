@@ -17,6 +17,18 @@ enum ShortcutsLimits {
     static let maxArg = 512
     static let maxArgs = 16
     static let maxIcon = 1024
+    /// Non-ASCII letters allowed in link hosts. Every scalar here is checked against
+    /// Node's URL parser in test/shortcuts-config.test.mjs (via the shared fixture);
+    /// other scripts are refused here even where the backend would accept them.
+    static let hostScalarRanges: [ClosedRange<UInt32>] = [
+        0x00C0...0x00D6, 0x00D8...0x00F6, 0x00F8...0x017F, // Latin-1 and Latin Extended-A letters
+        0x0391...0x03A1, 0x03A3...0x03A9, 0x03B1...0x03C9, // Greek
+        0x0410...0x044F,                                   // Cyrillic
+        0x3041...0x3096, 0x30A1...0x30FA,                  // Hiragana, Katakana
+        0x3131...0x3163, 0x3165...0x318E,                  // Hangul compatibility jamo (no filler)
+        0x4E00...0x9FFF,                                   // CJK unified ideographs
+        0xAC00...0xD7A3,                                   // Hangul syllables
+    ]
     static let urlSchemes: Set<String> = ["http", "https", "mailto"]
     static let types = ["app", "url", "text", "command", "system"]
     static let systemActions = ["volume-up", "volume-down", "mute", "display-sleep", "screensaver"]
@@ -110,11 +122,14 @@ struct ShortcutsDocument {
         return data
     }
 
+    var editableCount: Int { items.filter(\.isEditable).count }
+
     /// Problems that block saving: document limits and every editable item.
     /// Items of unknown shape are written back untouched; the backend skips them.
     func problems() -> [String] {
         var result: [String] = []
-        if items.count > ShortcutsLimits.maxItems { result.append("항목은 \(ShortcutsLimits.maxItems)개까지 저장할 수 있습니다.") }
+        // The backend reads up to 100 items and skips unknown ones without counting them.
+        if editableCount > ShortcutsLimits.maxItems { result.append("항목은 \(ShortcutsLimits.maxItems)개까지 저장할 수 있습니다(알 수 없는 항목은 세지 않음).") }
         for (index, item) in items.enumerated() where item.isEditable {
             for problem in ShortcutsValidation.problems(item.raw) { result.append("\(index + 1)번 항목: \(problem)") }
         }
@@ -145,7 +160,7 @@ enum ShortcutsValidation {
         switch type {
         case "app":
             if let problem = textProblem(item["app"], name: "앱", max: ShortcutsLimits.maxApp) { result.append(problem) }
-            else if trimmed(item["app"]).hasPrefix("-") { result.append("앱 이름은 -로 시작할 수 없습니다.") }
+            else if startsWith(trimmed(item["app"]), "-") { result.append("앱 이름은 -로 시작할 수 없습니다.") }
         case "url":
             if let problem = textProblem(item["url"], name: "링크", max: ShortcutsLimits.maxURL) { result.append(problem) }
             else if !validURL(trimmed(item["url"])) { result.append("링크는 http, https, mailto 주소만 쓸 수 있습니다.") }
@@ -162,7 +177,7 @@ enum ShortcutsValidation {
             // JS string length counts UTF-16 units; match it.
             if strings.contains(where: { $0.utf16.count > ShortcutsLimits.maxArg }) { result.append("인자 하나는 \(ShortcutsLimits.maxArg)자까지입니다.") }
             if strings.contains(where: { $0.contains("\u{0}") }) { result.append("명령에 쓸 수 없는 문자가 있습니다.") }
-            if !strings[0].hasPrefix("/") { result.append("실행 파일은 /로 시작하는 절대 경로여야 합니다.") }
+            if !startsWith(strings[0], "/") { result.append("실행 파일은 /로 시작하는 절대 경로여야 합니다.") }
             else if hasControl(strings[0]) { result.append("실행 파일 경로에 제어 문자가 있습니다.") }
         case "system":
             if !ShortcutsLimits.systemActions.contains(item["system"] as? String ?? "") { result.append("시스템 동작이 올바르지 않습니다.") }
@@ -184,17 +199,91 @@ enum ShortcutsValidation {
         return nil
     }
 
+    /// Same rule as the backend (#47): a non-blank absolute path with no surrounding spaces.
+    /// A missing or unreadable picture only loses the picture there, so the file is not checked here.
     private static func iconProblem(_ value: Any?) -> String? {
-        guard let path = value as? String, path.hasPrefix("/") else { return "아이콘은 /로 시작하는 이미지 파일 경로여야 합니다." }
-        if path.utf16.count > ShortcutsLimits.maxIcon || hasControl(path) { return "아이콘 경로가 올바르지 않습니다." }
+        guard let path = value as? String, !trimmed(path).isEmpty, trimmed(path) == path, startsWith(path, "/") else {
+            return "아이콘은 /로 시작하는 이미지 파일 경로여야 합니다(앞뒤 공백 없이)."
+        }
+        if path.count > ShortcutsLimits.maxIcon || hasControl(path) { return "아이콘 경로가 올바르지 않습니다." }
         return nil
     }
 
+    /// JS `startsWith` compares UTF-16 units; Swift `hasPrefix` compares graphemes,
+    /// which would let "-\u{301}x" through. Compare the first scalar instead.
+    static func startsWith(_ value: String, _ prefix: Unicode.Scalar) -> Bool {
+        value.unicodeScalars.first == prefix
+    }
+
+    /// Accepts a subset of what the backend's WHATWG `new URL()` accepts: when in doubt
+    /// it says no, so the editor never saves a link the device would silently skip.
     static func validURL(_ value: String) -> Bool {
-        guard !value.hasPrefix("-"), let url = URL(string: value), let scheme = url.scheme?.lowercased(),
-              ShortcutsLimits.urlSchemes.contains(scheme) else { return false }
-        // WHATWG URL rejects http(s) without a host.
-        return scheme == "mailto" || !(url.host ?? "").isEmpty
+        guard !startsWith(value, "-"), let colon = value.firstIndex(of: ":") else { return false }
+        let scheme = value[..<colon]
+        guard let first = scheme.unicodeScalars.first, first.isASCII, first.properties.isAlphabetic,
+              scheme.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "+-.".unicodeScalars.contains($0)) })
+        else { return false }
+        switch scheme.lowercased() {
+        case "mailto": return true // an opaque path; WHATWG never rejects it
+        case "http", "https": return validAuthority(value[value.index(after: colon)...])
+        default: return false
+        }
+    }
+
+    /// For http(s) WHATWG skips any slashes after the scheme, so `http:example.com` is valid.
+    private static func validAuthority(_ rest: Substring) -> Bool {
+        let afterSlashes = rest.drop { $0 == "/" || $0 == "\\" }
+        let authority = afterSlashes.prefix { !"/\\?#".contains($0) }
+        // Userinfo is percent-encoded, never rejected; the host follows the last "@".
+        let hostPort = authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority
+        let port: Substring?
+        if hostPort.hasPrefix("[") {
+            guard let close = hostPort.firstIndex(of: "]") else { return false }
+            let inner = hostPort[hostPort.index(after: hostPort.startIndex)..<close]
+            guard inner.unicodeScalars.allSatisfy({ $0.properties.isASCIIHexDigit || $0 == ":" }) else { return false }
+            var address = in6_addr()
+            guard inet_pton(AF_INET6, String(inner), &address) == 1 else { return false }
+            let tail = hostPort[hostPort.index(after: close)...]
+            guard tail.isEmpty || tail.hasPrefix(":") else { return false }
+            port = tail.isEmpty ? nil : tail.dropFirst()
+        } else {
+            let colon = hostPort.firstIndex(of: ":")
+            port = colon.map { hostPort[hostPort.index(after: $0)...] }
+            guard validHost(colon.map { hostPort[..<$0] } ?? hostPort) else { return false }
+        }
+        if let port, !port.isEmpty {
+            guard port.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) }) else { return false }
+            let digits = port.drop { $0 == "0" }
+            guard digits.count <= 5, Int(digits.isEmpty ? "0" : String(digits)) ?? .max <= 65_535 else { return false }
+        }
+        return true
+    }
+
+    private static func validHost(_ host: Substring) -> Bool {
+        guard !host.isEmpty else { return false }
+        let ascii = host.unicodeScalars.allSatisfy(\.isASCII)
+        for scalar in host.unicodeScalars {
+            if scalar.isASCII {
+                guard scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || "-_.".unicodeScalars.contains(scalar) else { return false }
+            } else if !ShortcutsLimits.hostScalarRanges.contains(where: { $0.contains(scalar.value) }) {
+                return false
+            }
+        }
+        var labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        // With any non-ASCII letter the whole host goes through IDNA, which checks xn-- labels.
+        if !ascii && labels.contains(where: { $0.lowercased().hasPrefix("xn--") }) { return false }
+        // A host whose last label looks numeric must be a valid IPv4 address.
+        if labels.count > 1, labels.last?.isEmpty == true { labels.removeLast() }
+        guard let last = labels.last else { return false }
+        let lastLower = last.lowercased()
+        let numeric = last.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) })
+            || (lastLower.hasPrefix("0x") && lastLower.dropFirst(2).unicodeScalars.allSatisfy(\.properties.isASCIIHexDigit))
+        guard numeric else { return true }
+        // Only plain dotted quads; WHATWG accepts more forms, but saying no is the safe side.
+        return labels.count == 4 && labels.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && part.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) })
+                && (part == "0" || !part.hasPrefix("0")) && Int(part)! <= 255
+        }
     }
 
     /// C0/C1 controls and Unicode format characters, as in the backend.
@@ -271,7 +360,9 @@ struct ShortcutsFile {
 
     /// Validates, then replaces the file atomically with mode 0600.
     /// `expecting` is what `load()` returned; a file changed since then is not overwritten.
-    func save(_ document: ShortcutsDocument, expecting previous: Data?) throws {
+    /// Returns the bytes written, to pass as `expecting` next time.
+    @discardableResult
+    func save(_ document: ShortcutsDocument, expecting previous: Data?) throws -> Data {
         let problems = document.problems()
         guard problems.isEmpty else { throw ShortcutsFileError.invalid(problems) }
         let data = try document.serialized()
@@ -310,6 +401,7 @@ struct ShortcutsFile {
         renamed = true
         let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY)
         if dirFD >= 0 { fsync(dirFD); close(dirFD) }
+        return data
     }
 
     /// Creates the folder as 0700 if missing; an existing one must be the user's and not writable by others.

@@ -3,9 +3,10 @@ import Foundation
 @main struct ShortcutsConfigTests {
     static func main() throws {
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 3, "usage: test <fixture> <work-dir>")
+        precondition(arguments.count == 4, "usage: test <fixture> <work-dir> <url-corpus>")
         let work = URL(fileURLWithPath: arguments[2], isDirectory: true)
         try sharedFixtureMatchesBackend(URL(fileURLWithPath: arguments[1]))
+        try neverAcceptsWhatNodeSkips(URL(fileURLWithPath: arguments[3]))
         try roundTripKeepsUnknownFields(work.appendingPathComponent("round-trip"))
         try saveIsAtomicAndPrivate(work.appendingPathComponent("atomic"))
         try unsafeTargetsAreRefused(work.appendingPathComponent("unsafe"))
@@ -18,18 +19,34 @@ import Foundation
     static func sharedFixtureMatchesBackend(_ fixture: URL) throws {
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [String: Any]
         let cases = object["cases"] as! [[String: Any]]
-        precondition(cases.count > 20)
-        for entry in cases {
+        let iconCases = object["iconCases"] as! [[String: Any]]
+        precondition(cases.count > 20 && iconCases.count > 5)
+        for entry in cases + iconCases {
             let name = entry["name"] as! String
-            let valid = entry["valid"] as! Bool
+            // `swift: false` marks the few links this window refuses although the backend accepts them.
+            let valid = entry["swift"] as? Bool ?? entry["valid"] as! Bool
             let problems = ShortcutsValidation.problems(entry["item"]!)
             precondition(problems.isEmpty == valid, "fixture \(name): expected \(valid ? "valid" : "invalid"), got \(problems)")
             if !valid { precondition(problems.allSatisfy { !$0.isEmpty }) }
         }
-        // `icon` is not checked by the current backend, so its rules live here only.
-        precondition(ShortcutsValidation.problems(["label": "a", "type": "app", "app": "Notes", "icon": "/tmp/a.png"]).isEmpty)
-        precondition(!ShortcutsValidation.problems(["label": "a", "type": "app", "app": "Notes", "icon": "a.png"]).isEmpty)
-        precondition(!ShortcutsValidation.problems(["label": "a", "type": "app", "app": "Notes", "icon": 3]).isEmpty)
+        let ranges = (object["hostScalarRanges"] as! [[Int]]).map { UInt32($0[0])...UInt32($0[1]) }
+        precondition(ranges == ShortcutsLimits.hostScalarRanges, "host letters must be the set Node checks")
+    }
+
+    /// Generated links judged by Node's URL parser (shortcut-url-corpus.mjs).
+    static func neverAcceptsWhatNodeSkips(_ corpus: URL) throws {
+        let entries = try JSONSerialization.jsonObject(with: Data(contentsOf: corpus)) as! [[Any]]
+        precondition(entries.count > 1000)
+        var agree = 0
+        for entry in entries {
+            let url = entry[0] as! String, nodeAccepts = entry[1] as! Bool
+            let item: [String: Any] = ["label": "x", "type": "url", "url": url]
+            let swiftAccepts = ShortcutsValidation.problems(item).isEmpty
+            precondition(nodeAccepts || !swiftAccepts, "Swift accepts a link the backend skips: \(url)")
+            if swiftAccepts == nodeAccepts { agree += 1 }
+        }
+        // Being stricter is allowed, but not so strict that ordinary links fail.
+        precondition(agree * 10 >= entries.count * 8, "agreement too low: \(agree)/\(entries.count)")
     }
 
     static func write(_ text: String, to file: URL, mode: mode_t = 0o600) throws {
@@ -94,7 +111,9 @@ import Foundation
         document.items.append(ShortcutEntry(type: "url"))
         document.items[0].set("label", "링크")
         document.items[0].set("url", "https://example.com/")
-        try file.save(document, expecting: nil)
+        let written = try file.save(document, expecting: nil)
+        let onDisk = try Data(contentsOf: file.url)
+        precondition(written == onDisk, "save returns the bytes on disk")
         precondition(mode(file.url.path) == 0o600)
         precondition(mode(file.url.deletingLastPathComponent().path) == 0o700)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: file.url.deletingLastPathComponent().path)
@@ -162,6 +181,11 @@ import Foundation
             many.items.append(entry)
         }
         precondition(many.problems().contains { $0.contains("100개") })
+        // Like the backend, only known items count toward the 100.
+        many.items.removeLast()
+        many.items.append(ShortcutEntry(raw: ["label": "미래", "type": "future"] as [String: Any]))
+        many.items.append(ShortcutEntry(raw: "bare"))
+        precondition(many.problems().isEmpty, "\(many.problems())")
 
         var big = ShortcutsDocument.empty()
         for index in 0..<40 {

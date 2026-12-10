@@ -192,12 +192,26 @@ test('an icon path must be absolute; an unusable picture file only drops the pic
 
 test('the shared item fixture matches the backend validator (the settings window uses the same cases)', async t => {
   const { readFile } = await import('node:fs/promises');
-  const { cases } = JSON.parse(await readFile(new URL('./fixtures/shortcut-items.json', import.meta.url), 'utf8'));
+  const { cases, iconCases, hostScalarRanges } = JSON.parse(await readFile(new URL('./fixtures/shortcut-items.json', import.meta.url), 'utf8'));
   assert.ok(cases.length > 20);
-  for (const { name, valid, item } of cases) {
+  const check = async ({ name, valid, swift, item }) => {
+    // The window may refuse more than the backend, never less.
+    assert.ok(swift === undefined || (swift === false && valid === true), `${name}: swift may only be stricter`);
     const { file } = await fixture(t, { version: 1, builtins: false, items: [item] });
     const config = await readShortcutsConfig({ file });
     assert.equal(config.status, 'ok', name);
     assert.equal(config.items.length, valid ? 1 : 0, `${name}: expected ${valid ? 'valid' : 'invalid'}`);
+  };
+  for (const entry of cases) await check(entry);
+  // `icon` is checked once #47 is in; before that the backend ignores the field.
+  const probe = await fixture(t, { version: 1, builtins: false, items: [{ label: 'x', type: 'app', app: 'Notes', icon: 'relative.png' }] });
+  if ((await readShortcutsConfig({ file: probe.file })).items.length === 0) for (const entry of iconCases) await check(entry);
+  // Every non-ASCII host letter the window allows must parse here, alone or between ASCII letters.
+  let count = 0;
+  for (const [low, high] of hostScalarRanges) for (let code = low; code <= high; code++) {
+    const ch = String.fromCodePoint(code);
+    for (const url of [`https://${ch}.com/`, `https://a${ch}b.kr/`, `https://x.${ch}/`]) assert.doesNotThrow(() => new URL(url), `U+${code.toString(16)} in ${url}`);
+    count++;
   }
+  assert.ok(count > 30000);
 });
