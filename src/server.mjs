@@ -38,6 +38,7 @@ import { createMachineMonitor } from './machines.mjs';
 import { createMarketProvider } from './market.mjs';
 import { readMarketConfig } from './market-config.mjs';
 import { readShortcutsConfig } from './shortcuts-config.mjs';
+import { createShortcutIcons } from './shortcut-icons.mjs';
 import { createSystemActions } from './system-actions.mjs';
 import { createParcelsProvider } from './parcels.mjs';
 import { createParcelImport } from './parcel-import.mjs';
@@ -72,6 +73,18 @@ const router = createModeRouter();
 const pomodoro = await createPomodoro();
 let marketConfig = await readMarketConfig();
 let shortcutsConfig = await readShortcutsConfig();
+// Shortcut pictures (#47). Favicons are network requests, so they follow the
+// feature network switch; pictures arrive in the background and show on the next redraw.
+const shortcutIcons = process.env.STREAMDOCK_SHORTCUT_ICONS_DISABLED === '1' ? null
+  : createShortcutIcons({ sharp, network: process.env.STREAMDOCK_FEATURE_NETWORK_DISABLED !== '1' });
+const withShortcutIcons = config => shortcutIcons && Array.isArray(config?.items)
+  ? { ...config, items: config.items.map(item => ({ ...item, iconId: shortcutIcons.iconFor(item) })) } : config;
+// Keys carry only a picture id; the picture is attached just for drawing, so the
+// status API and the render-change check never carry image bytes.
+const withIconImages = keys => keys.map(key => {
+  const href = key?.icon ? shortcutIcons?.image(key.icon) : null;
+  return href ? { ...key, iconHref: href } : key;
+});
 const systemActions = createSystemActions({ run: runExternal });
 let marketProvider = createMarketProvider(marketConfig);
 const parcelsProvider = createParcelsProvider();
@@ -590,7 +603,7 @@ async function refresh(force = false, useCachedAgents = false, reconnectRender =
       if (displayOwner === 'router') {
         const active = router.current();
         requestFeatureData(active);
-        let items = activeFeatureItems(active, { machine: machineSnapshot, pomodoro: pomodoro.snapshot(), shortcuts: shortcutsConfig, market: marketSnapshot || { status: 'unavailable', view: marketView }, parcels: parcelsSnapshot, worktrees: worktreesSnapshot ? { ...worktreesSnapshot, review: publicReview(worktreeReview) } : null, cleanup: publicReview(cleanupState), remote: remoteSnapshot ? { ...remoteSnapshot, confirmation: remoteReview?.stage === 'review' && Date.parse(remoteReview.expiresAt || '') > Date.now() ? { id: remoteReview.id, operation: remoteReview.operation, reviewed: remoteReview.reviewed } : null } : null, credits: creditsSnapshot, usage, agents, settings: { ...settings.get(), sound: sound.status(), update: updateSnapshot, capabilities: { brightness: typeof device.setBrightness === 'function' } } });
+        let items = activeFeatureItems(active, { machine: machineSnapshot, pomodoro: pomodoro.snapshot(), shortcuts: active === 'shortcuts' ? withShortcutIcons(shortcutsConfig) : shortcutsConfig, market: marketSnapshot || { status: 'unavailable', view: marketView }, parcels: parcelsSnapshot, worktrees: worktreesSnapshot ? { ...worktreesSnapshot, review: publicReview(worktreeReview) } : null, cleanup: publicReview(cleanupState), remote: remoteSnapshot ? { ...remoteSnapshot, confirmation: remoteReview?.stage === 'review' && Date.parse(remoteReview.expiresAt || '') > Date.now() ? { id: remoteReview.id, operation: remoteReview.operation, reviewed: remoteReview.reviewed } : null } : null, credits: creditsSnapshot, usage, agents, settings: { ...settings.get(), sound: sound.status(), update: updateSnapshot, capabilities: { brightness: typeof device.setBrightness === 'function' } } });
         if (active === 'settings' && updateReview?.stage === 'review' && Date.parse(updateReview.expiresAt || '') > Date.now()) items = [
           { id: 'update-review', label: '업데이트', caption: `${updateReview.plan?.files?.length || 0}개 파일`, detail: '앱에서 전체 변경 내용을 확인하세요.', state: 'blocked', kind: 'feature', enabled: false },
           updateReview.reviewed
@@ -628,7 +641,7 @@ async function refresh(force = false, useCachedAgents = false, reconnectRender =
       try {
         let rendered = true;
         if (!layoutCurrent()) rendered = false;
-        else if (!keyTestActive() && renderKey !== lastRender) rendered = await device.render(plan.keys);
+        else if (!keyTestActive() && renderKey !== lastRender) rendered = await device.render(withIconImages(plan.keys));
         const activeGame = displayOwner === 'router' && router.current() === 'games' && gameFrame;
         const activeScene = displayOwner === 'router' && router.current() === 'scenes' && sceneFrame;
         const frame = activeScene || activeGame;
@@ -1161,7 +1174,7 @@ async function nativeKeyFrames(keys) {
   if (!nativeToken || !Array.isArray(keys) || keys.length !== layout.keyCount) return [];
   const frames = await Promise.all(keys.map(async (key, index) => {
     if (!key || key.index !== index) return null;
-    const svg = keyTileSvg(key);
+    const svg = keyTileSvg(withIconImages([key])[0]);
     const cached = nativeKeyCache[index];
     if (cached?.svg === svg) return cached.frame;
     const image = await sharp(Buffer.from(svg)).png().toBuffer();

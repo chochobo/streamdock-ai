@@ -292,7 +292,9 @@ function shortcutItems(config) {
       :sc.type==='text'?(sc.submit?'문구를 붙여넣고 입력합니다.':'문구를 붙여넣습니다.')
       :sc.type==='command'?'길게 눌러 명령을 실행합니다.'
       :clean(sc.label,40);
-    return item(sc.id,clean(sc.label,40)||'바로가기',caption,detail,sc.type==='command'?'blocked':'idle',`shortcut:${sc.id}`);
+    // iconId is the picture store's opaque id (#47), never a path.
+    const icon=typeof sc.iconId==='string'&&/^[a-f0-9]{16}$/.test(sc.iconId)?{icon:sc.iconId}:{};
+    return {...item(sc.id,clean(sc.label,40)||'바로가기',caption,detail,sc.type==='command'?'blocked':'idle',`shortcut:${sc.id}`),...icon};
   });
   if(config?.status==='unavailable')items.push(item('shortcuts-unavailable','설정 파일 확인','미확인','shortcuts.json을 읽지 못했습니다. 본인만 고칠 수 있는 JSON 파일인지 확인하세요.','unknown'));
   else if(config?.status==='unconfigured')items.push(item('shortcuts-setup','바로가기 설정','설정 필요','~/.config/streamdock-ai/shortcuts.json에 항목을 적으면 여기에 나타납니다. 예제는 examples/shortcuts.example.json입니다.','unknown'));

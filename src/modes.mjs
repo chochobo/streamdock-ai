@@ -154,6 +154,8 @@ export function createModeRouter() {
         caption: safeText(item.caption, 40), action: enabled ? action : 'none', disabled: !enabled,
         ...(bar ? { bar } : {}),
         ...(memory ? { memory } : {}),
+        // A shortcut picture id (#47); the picture itself is looked up when drawing.
+        ...(!isHub && typeof item.icon === 'string' && /^[a-f0-9]{16}$/.test(item.icon) ? { icon: item.icon } : {}),
       };
       if (enabled) bindings[index] = isHub ? { action, mode: id } : { action, id, command: safeText(item.action || id, 80) };
     });

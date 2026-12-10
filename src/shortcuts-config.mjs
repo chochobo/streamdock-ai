@@ -16,6 +16,8 @@ const MAX_URL = 2048;
 const MAX_ARG = 512;
 const MAX_ARGS = 16;
 const URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const MAX_ICON_PATH = 1024;
+export const MAX_ICON_BYTES = 1_048_576;
 
 /** Built-in system keys. Each entry is a ready item; they need no file.
  * Labels and captions are short on purpose: a key fits about 4 Hangul per line. */
@@ -47,7 +49,14 @@ function normalize(raw) {
   const label = text(raw.label, MAX_LABEL);
   const caption = text(raw.caption, MAX_CAPTION, { required: false });
   if (label === null || caption === null || typeof raw.type !== 'string') return null;
-  const base = { label, ...(caption ? { caption } : {}), type: raw.type };
+  // Optional key picture (#47): an absolute path to an image file. Its contents are
+  // checked when the file is read; here only the path's shape is.
+  let icon = '';
+  if (raw.icon !== undefined) {
+    icon = text(raw.icon, MAX_ICON_PATH);
+    if (!icon || !path.isAbsolute(icon) || icon !== raw.icon) return null;
+  }
+  const base = { label, ...(caption ? { caption } : {}), type: raw.type, ...(icon ? { icon } : {}) };
   switch (raw.type) {
     case 'app': {
       const app = text(raw.app, 120);
@@ -92,6 +101,15 @@ function assemble(userItems, builtins, status, skipped) {
   return { status, skipped, items: all.map((item, index) => withId(item, index)) };
 }
 
+// A picture must be a regular file (not a symlink, FIFO or device) of bounded size.
+// The icon reader opens it again with O_NOFOLLOW, so this is not the only check.
+async function iconFileUsable(file) {
+  try {
+    const stat = await fs.lstat(file);
+    return stat.isFile() && stat.size > 0 && stat.size <= MAX_ICON_BYTES;
+  } catch { return false; }
+}
+
 export async function readShortcutsConfig({ home = os.homedir(), file = path.join(home, '.config', 'streamdock-ai', 'shortcuts.json') } = {}) {
   let handle;
   try {
@@ -111,7 +129,10 @@ export async function readShortcutsConfig({ home = os.homedir(), file = path.joi
     let skipped = 0;
     for (const entry of source) {
       const item = valid.length < MAX_ITEMS ? normalize(entry) : null;
-      if (item) valid.push(item); else skipped++;
+      if (!item) { skipped++; continue; }
+      // A missing or unsafe picture only loses the picture, never the key.
+      if (item.icon && !(await iconFileUsable(item.icon))) delete item.icon;
+      valid.push(item);
     }
     return assemble(valid, data.builtins !== false, 'ok', skipped);
   } catch (error) {

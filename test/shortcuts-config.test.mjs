@@ -155,3 +155,37 @@ test('the shipped example file is valid, so it cannot drift from the validator',
   assert.equal(config.skipped, 0);
   assert.equal(config.items.filter(item => !item.builtin).length, example.items.length);
 });
+
+test('an icon path must be absolute; an unusable picture file only drops the picture (#47)', async t => {
+  const { home, file } = await fixture(t);
+  const picture = path.join(home, 'pic.png');
+  await writeFile(picture, Buffer.alloc(32, 1));
+  const big = path.join(home, 'big.png');
+  await writeFile(big, Buffer.alloc(1_048_577, 1));
+  const empty = path.join(home, 'empty.png');
+  await writeFile(empty, '');
+  const linked = path.join(home, 'link.png');
+  await symlink(picture, linked);
+  await writeFile(file, JSON.stringify({ version: 1, builtins: false, items: [
+    { label: 'pic', type: 'text', text: 'hi', icon: picture },
+    { label: 'cmd', type: 'command', command: ['/usr/bin/true'], icon: picture },
+    { label: 'relative', type: 'app', app: 'Notes', icon: 'pic.png' },
+    { label: 'tilde', type: 'app', app: 'Notes', icon: '~/pic.png' },
+    { label: 'number', type: 'app', app: 'Notes', icon: 5 },
+    { label: 'spaces', type: 'app', app: 'Notes', icon: ` ${picture}` },
+    { label: 'ctl', type: 'app', app: 'Notes', icon: `${picture}\u0007` },
+    { label: 'symlink', type: 'app', app: 'Notes', icon: linked },
+    { label: 'too big', type: 'app', app: 'Notes', icon: big },
+    { label: 'empty', type: 'app', app: 'Notes', icon: empty },
+    { label: 'missing', type: 'app', app: 'Notes', icon: path.join(home, 'nope.png') },
+    { label: 'dir', type: 'app', app: 'Notes', icon: home },
+  ] }));
+  await chmod(file, 0o600);
+  const config = await readShortcutsConfig({ file });
+  const byLabel = Object.fromEntries(config.items.map(item => [item.label, item]));
+  assert.equal(config.skipped, 5, 'malformed icon paths skip the item');
+  assert.deepEqual(Object.keys(byLabel), ['pic', 'cmd', 'symlink', 'too big', 'empty', 'missing', 'dir']);
+  assert.equal(byLabel.pic.icon, picture);
+  assert.equal(byLabel.cmd.icon, picture);
+  for (const label of ['symlink', 'too big', 'empty', 'missing', 'dir']) assert.equal(byLabel[label].icon, undefined, `${label} keeps the key without the picture`);
+});
