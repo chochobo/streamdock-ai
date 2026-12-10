@@ -287,7 +287,9 @@ export function iconLinks(html, base, preferred = () => false) {
 const NON_PUBLIC = new net.BlockList();
 for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
   ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) NON_PUBLIC.addSubnet(address, prefix, 'ipv4');
-for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['::', 96]]) NON_PUBLIC.addSubnet(address, prefix, 'ipv6');
+for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['::', 96],
+  // Site-local, NAT64 (well-known and local-use), 6to4 and the discard prefix can all reach IPv4 or internal networks.
+  ['fec0::', 10], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['100::', 64]]) NON_PUBLIC.addSubnet(address, prefix, 'ipv6');
 
 /** True only for a public unicast address. BlockList judges IPv4-mapped IPv6 (::ffff:a.b.c.d) by the IPv4 rules. */
 export function publicAddress(address) {
@@ -323,15 +325,17 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
   const sameSite = url => (url.protocol === 'https:' || (url.protocol === 'http:' && home.protocol === 'http:')) &&
     !url.username && !url.password && url.port === home.port && [bare, `www.${bare}`].includes(url.hostname.toLowerCase());
   const otherShape = url => url.protocol === 'https:' && url.port === '' && !url.username && !url.password && !net.isIP(url.hostname.replace(/^\[|\]$/g, ''));
+  const signal = AbortSignal.timeout(timeoutMs);
   const otherHost = async url => {
-    if (!otherShape(url)) return false;
+    if (!otherShape(url) || signal.aborted) return false;
     try {
-      const addresses = await lookup(url.hostname);
+      // A slow resolver must not outlive the time limit.
+      const aborted = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const addresses = await Promise.race([lookup(url.hostname), aborted]);
       return Array.isArray(addresses) && addresses.length > 0 && addresses.every(entry => publicAddress(entry?.address));
     } catch { return false; }
   };
   const iconAllowed = async url => sameSite(url) || otherHost(url);
-  const signal = AbortSignal.timeout(timeoutMs);
   const candidates = [];
   try {
     // Only the head is used, so a large page is read only up to that point.
@@ -345,6 +349,7 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
   for (const url of candidates) {
     if (seen.has(url.href)) continue;
     seen.add(url.href);
+    if (signal.aborted) return null;
     try {
       const icon = await fetchLimited(url, { fetchImpl, signal, allowed: iconAllowed, accept: 'image/*' });
       const result = icon?.body.length ? await decode(icon.body) : null;
@@ -420,6 +425,8 @@ export function createShortcutIcons({
   async function siteIcon(origin) {
     // v2 (#47 review): cross-host icons and the new plate; older entries and misses are ignored.
     const base = `site2-${sha(origin).slice(0, 32)}`;
+    // Entries from the first version (site-*) are never read again.
+    for (const old of ['png', 'miss']) await fs.rm(path.join(cacheDir, `site-${sha(origin).slice(0, 32)}.${old}`), { force: true }).catch(() => {});
     const fresh = await readCache(`${base}.png`, SITE_TTL_MS);
     if (fresh) return fresh;
     if (await readCache(`${base}.miss`, SITE_MISS_TTL_MS)) return null;

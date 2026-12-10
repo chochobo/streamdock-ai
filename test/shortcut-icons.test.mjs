@@ -165,7 +165,7 @@ test('page icon links: apple-touch-icon first, then the largest, relative to the
   assert.deepEqual(links.map(url => url.href), ['https://example.com/touch.png', 'https://example.com/c.png', 'https://example.com/a.png', 'https://example.com/dir/b.ico']);
 });
 
-test('favicon: the page link is used, no cookies are sent, other hosts are never contacted', async t => {
+test('favicon: the page link is used, no cookies are sent, a plain-http link to another host is never contacted', async t => {
   const icon = await solid(64);
   const { origin, requests } = await serve(t, (req, res) => {
     if (req.url === '/') {
@@ -192,7 +192,7 @@ test('favicon: falls back to /favicon.ico (ICO holding a PNG)', async t => {
   assert.equal((await meta(await normalizeIcon(body, sharp))).width, ICON_PX);
 });
 
-test('favicon: redirects are limited and may not leave the host', async t => {
+test('favicon: redirects are limited, and a plain-http redirect to a loopback host is refused', async t => {
   const icon = await solid(32);
   const { origin, requests } = await serve(t, (req, res) => {
     const hop = /^\/hop(\d+)$/.exec(req.url);
@@ -406,9 +406,10 @@ test('public addresses: private, loopback, link-local, CGNAT, ULA, multicast and
   for (const ip of ['8.8.8.8', '142.250.1.1', '2607:f8b0:4005::200e', '1.1.1.1']) assert.equal(publicAddress(ip), true, ip);
   for (const ip of ['0.0.0.0', '10.1.2.3', '100.64.0.1', '100.127.255.255', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.0.1',
     '224.0.0.1', '255.255.255.255', '::', '::1', 'fc00::1', 'fd12::1', 'fe80::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:c0a8:101',
-    '::127.0.0.1', '::ffff:0:10.0.0.1', '[::1]', 'fe80::1%en0', 'localhost', '', undefined]) assert.equal(publicAddress(ip), false, String(ip));
+    '::127.0.0.1', '::ffff:0:10.0.0.1', '[::1]', 'fec0::1', '64:ff9b::a00:1', '64:ff9b:1::1', '2002:c0a8:101::1', '100::1', 'fe80::1%en0', 'localhost', '', undefined]) assert.equal(publicAddress(ip), false, String(ip));
   assert.equal(publicAddress('172.32.0.1'), true, 'just outside 172.16/12');
   assert.equal(publicAddress('::ffff:8.8.8.8'), true, 'a mapped public address');
+  assert.equal(publicAddress('2001:4860:4860::8888'), true, 'ordinary global IPv6 stays public');
 });
 
 test('store: at most three pictures load at once, and a repeated lookup is not loaded twice', async t => {
@@ -479,4 +480,39 @@ test('favicon: a page larger than the size limit is still read for its head link
   });
   assert.ok((await fetchFavicon(origin)).equals(icon));
   assert.deepEqual(requests.map(r => r.url), ['/', '/i.png']);
+});
+
+test('favicon: a redirect chain from a public host on to a private one is refused', async () => {
+  const icon = await solid(16);
+  const dnsTable = { 'static.cdn.test': ['142.250.1.1'], 'inside.cdn.test': ['192.168.1.20'] };
+  const lookup = async host => (dnsTable[host] || []).map(address => ({ address, family: 4 }));
+  const site = mockNet({
+    'https://site.test/favicon.ico': redirect('https://static.cdn.test/a.ico'),
+    'https://static.cdn.test/a.ico': redirect('https://inside.cdn.test/b.ico'),
+    'https://inside.cdn.test/b.ico': () => new Response(icon),
+  });
+  assert.equal(await fetchFavicon('https://site.test', { fetchImpl: site.fetchImpl, lookup }), null);
+  assert.deepEqual(site.asked, ['https://site.test/', 'https://site.test/favicon.ico', 'https://static.cdn.test/a.ico']);
+});
+
+test('favicon: a resolver that never answers cannot outlast the time limit', async () => {
+  const site = mockNet({ 'https://site.test/favicon.ico': redirect('https://slow.cdn.test/a.ico') });
+  const started = Date.now();
+  assert.equal(await fetchFavicon('https://site.test', { fetchImpl: site.fetchImpl, lookup: () => new Promise(() => {}), timeoutMs: 200 }), null);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
+test('store: first-version site cache files are removed when the site is looked up', async t => {
+  const { createHash } = await import('node:crypto');
+  const dir = await tempDir(t);
+  const cacheDir = path.join(dir, 'cache');
+  await mkdir(cacheDir, { recursive: true });
+  const origin = 'http://127.0.0.1:9';
+  const old = path.join(cacheDir, `site-${createHash('sha256').update(origin).digest('hex').slice(0, 32)}.miss`);
+  await writeFile(old, 'old');
+  const icons = createShortcutIcons({ cacheDir, sharp, apps: false, network: false });
+  icons.iconFor({ type: 'url', url: `${origin}/` });
+  const end = Date.now() + 3000;
+  while ((await readdir(cacheDir)).includes(path.basename(old)) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(!(await readdir(cacheDir)).includes(path.basename(old)));
 });
