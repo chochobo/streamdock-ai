@@ -29,6 +29,8 @@ import Foundation
             precondition(problems.isEmpty == valid, "fixture \(name): expected \(valid ? "valid" : "invalid"), got \(problems)")
             if !valid { precondition(problems.allSatisfy { !$0.isEmpty }) }
         }
+        // Node versions disagree on this one (v24.13 accepts, v24.22 rejects), so it is not shared; the window refuses it.
+        precondition(!ShortcutsValidation.problems(["label": "x", "type": "url", "url": "https://\u{663}.com/"]).isEmpty)
         let ranges = (object["hostScalarRanges"] as! [[Int]]).map { UInt32($0[0])...UInt32($0[1]) }
         precondition(ranges == ShortcutsLimits.hostScalarRanges, "host letters must be the set Node checks")
     }

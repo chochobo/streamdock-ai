@@ -1,5 +1,5 @@
 {
- "_comment": "Shared by test/shortcuts-config.test.mjs and native/Tests/ShortcutsConfigTests.swift (#48). `valid` is what the backend decides (Node checks it). The settings window must agree, except where `swift` is false: there it is deliberately stricter and refuses something the backend accepts. It must never accept what the backend skips. `iconCases` follow the #47 icon rule; the Node test runs them only when the backend checks `icon`. `hostScalarRanges` are the non-ASCII letters the window allows in link hosts; Node checks every one parses.",
+ "_comment": "Shared by test/shortcuts-config.test.mjs and native/Tests/ShortcutsConfigTests.swift (#48). `valid` is what the backend decides (Node checks it). The settings window must agree, except where `swift` is false: there it is deliberately stricter and refuses something the backend accepts. It must never accept what the backend skips. `iconCases` follow the #47 icon rule; both sides run them. `hostScalarRanges` are the non-ASCII letters the window allows in link hosts; Node checks every one parses.",
  "cases": [
   {
    "name": "app by name",
@@ -664,15 +664,6 @@
     "label": "x",
     "type": "url",
     "url": "https://αβγ.gr/"
-   }
-  },
-  {
-   "name": "Arabic digit host",
-   "valid": false,
-   "item": {
-    "label": "x",
-    "type": "url",
-    "url": "https://٣.com/"
    }
   },
   {

@@ -203,9 +203,8 @@ test('the shared item fixture matches the backend validator (the settings window
     assert.equal(config.items.length, valid ? 1 : 0, `${name}: expected ${valid ? 'valid' : 'invalid'}`);
   };
   for (const entry of cases) await check(entry);
-  // `icon` is checked once #47 is in; before that the backend ignores the field.
-  const probe = await fixture(t, { version: 1, builtins: false, items: [{ label: 'x', type: 'app', app: 'Notes', icon: 'relative.png' }] });
-  if ((await readShortcutsConfig({ file: probe.file })).items.length === 0) for (const entry of iconCases) await check(entry);
+  assert.ok(iconCases.length > 5);
+  for (const entry of iconCases) await check(entry);
   // Every non-ASCII host letter the window allows must parse here, alone or between ASCII letters.
   let count = 0;
   for (const [low, high] of hostScalarRanges) for (let code = low; code <= high; code++) {
