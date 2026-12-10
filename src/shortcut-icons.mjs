@@ -21,6 +21,7 @@ const FETCH_TIMEOUT_MS = 6_000;
 const MAX_FETCH_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
 const MAX_CANDIDATES = 4;
+const MAX_HEAD_CHARS = 64 * 1024;
 const SITE_TTL_MS = 7 * 24 * 3600_000;
 const SITE_MISS_TTL_MS = 24 * 3600_000;
 const RECHECK_MS = 30 * 60_000;
@@ -54,7 +55,8 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 export function iconSource(item) {
   if (!item || typeof item !== 'object') return null;
   if (typeof item.icon === 'string' && path.isAbsolute(item.icon)) return { key: `file:${item.icon}`, kind: 'file', path: item.icon };
-  if (item.type === 'app' && typeof item.app === 'string' && item.app) return { key: `app:${item.app}`, kind: 'app', app: item.app };
+  // A leading '-' would read as an osascript option; the config refuses it too.
+  if (item.type === 'app' && typeof item.app === 'string' && item.app && !item.app.startsWith('-')) return { key: `app:${item.app}`, kind: 'app', app: item.app };
   if (item.type === 'url' && typeof item.url === 'string') {
     let url;
     try { url = new URL(item.url); } catch { return null; }
@@ -135,7 +137,9 @@ export function decodeIco(buffer) {
 }
 
 // SVG is accepted only when it cannot pull in anything else: no external
-// references, entities, scripts or embedded documents.
+// references, entities, scripts or embedded documents. The real guard is that
+// librsvg is given bytes with no base file, so it has nothing to resolve
+// relative or file references against; this filter is defence in depth.
 function safeSvg(buffer) {
   const text = buffer.toString('utf8');
   if (!/<svg[\s>]/i.test(text)) return false;
@@ -155,13 +159,29 @@ function imageKind(buffer) {
   return null;
 }
 
+// Render an SVG at about ICON_PX from its declared size (sharp's 72 dpi means
+// one user unit per pixel), so a large declared size cannot exceed the pixel limit.
+function svgDensity(buffer) {
+  const root = buffer.toString('utf8').match(/<svg\b[^<>]*>/i)?.[0] || '';
+  const number = name => {
+    const value = root.match(new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+)\\s*(px)?\\s*["']`, 'i'));
+    return value ? Number.parseFloat(value[1]) : NaN;
+  };
+  let size = Math.max(number('width'), number('height'));
+  if (!(size > 0)) {
+    const box = root.match(/\sviewBox\s*=\s*["']\s*[-0-9.]+[\s,]+[-0-9.]+[\s,]+([0-9.]+)[\s,]+([0-9.]+)/i);
+    size = box ? Math.max(Number.parseFloat(box[1]), Number.parseFloat(box[2])) : NaN;
+  }
+  return size > 0 ? Math.min(10_000, Math.max(1, (72 * ICON_PX) / size)) : 72;
+}
+
 /** Decode any supported picture and re-encode it as a square PNG; null if unreadable. */
 export async function normalizeIcon(buffer, sharp, { backdrop = false } = {}) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
   let input = buffer, options = {};
   const kind = imageKind(buffer);
   if (!kind) return null;
-  if (kind === 'svg') options = { density: 288 };
+  if (kind === 'svg') options = { density: svgDensity(buffer) };
   if (kind === 'ico') {
     const icon = decodeIco(buffer);
     if (!icon) return null;
@@ -216,7 +236,11 @@ async function fetchLimited(start, { fetchImpl, signal, allowed, accept }) {
 /** Icon links in a page, best first: apple-touch-icon, then the largest declared icon. */
 export function iconLinks(html, base) {
   const links = [];
-  for (const [tag] of String(html).matchAll(/<link\b[^>]*>/gi)) {
+  // Only the head is read, and a tag may not contain '<', so a hostile page
+  // cannot make this scan slow (each '<link' attempt stops at the next '<').
+  const text = String(html).slice(0, MAX_HEAD_CHARS);
+  const end = text.search(/<\/head\s*>/i);
+  for (const [tag] of (end >= 0 ? text.slice(0, end) : text).matchAll(/<link\b[^<>]*>/gi)) {
     const attr = name => tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'))?.slice(1).find(v => v !== undefined);
     const rel = (attr('rel') || '').toLowerCase().split(/\s+/);
     const href = attr('href');
@@ -226,27 +250,38 @@ export function iconLinks(html, base) {
     let url;
     try { url = new URL(href, base); } catch { continue; }
     const sizes = (attr('sizes') || '').toLowerCase();
-    const size = sizes === 'any' ? 512 : Math.max(0, ...sizes.split(/\s+/).map(s => Number.parseInt(s, 10)).filter(Number.isFinite));
+    const size = sizes === 'any' ? 512 : sizes.split(/\s+/, 16).reduce((best, token) => {
+      const n = Number.parseInt(token, 10);
+      return Number.isFinite(n) && n > best ? Math.min(n, 1024) : best;
+    }, 0);
     const svg = /svg/i.test(attr('type') || '') || /\.svg(?:$|\?)/i.test(url.pathname);
     links.push({ url, rank: touch ? 1000 + size : svg ? 900 : size });
   }
   return links.sort((a, b) => b.rank - a.rank).map(link => link.url);
 }
 
-/** The raw favicon bytes for an http(s) origin, or null. */
-export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+const recognised = async body => (imageKind(body) && (imageKind(body) !== 'ico' || decodeIco(body)) ? body : null);
+
+/**
+ * A favicon for an http(s) origin: the first candidate that decode() accepts
+ * (by default the raw bytes of a recognised image), or null. An undecodable
+ * candidate falls through to the next one.
+ */
+export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETCH_TIMEOUT_MS, decode = recognised } = {}) {
   const home = new URL(origin);
   if (home.protocol !== 'http:' && home.protocol !== 'https:') return null;
   const host = home.hostname.toLowerCase();
   const bare = host.startsWith('www.') ? host.slice(4) : host;
-  // The item's own host, with or without "www.", and nothing else.
-  const allowed = url => (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password &&
-    [bare, `www.${bare}`].includes(url.hostname.toLowerCase());
+  // The item's own host (with or without "www.") and port, and nothing else. An
+  // https link never leads to plain http. Addresses are not filtered: the host is
+  // the user's own link, the request is a cookie-less GET, and the answer is only drawn.
+  const allowed = url => (url.protocol === 'https:' || (url.protocol === 'http:' && home.protocol === 'http:')) &&
+    !url.username && !url.password && url.port === home.port && [bare, `www.${bare}`].includes(url.hostname.toLowerCase());
   const signal = AbortSignal.timeout(timeoutMs);
   const candidates = [];
   try {
     const page = await fetchLimited(home, { fetchImpl, signal, allowed, accept: 'text/html' });
-    if (page && /html/i.test(page.type)) candidates.push(...iconLinks(page.body.toString('utf8'), page.url).slice(0, MAX_CANDIDATES - 1));
+    if (page && /html/i.test(page.type)) candidates.push(...iconLinks(page.body.toString('utf8'), page.url).filter(allowed).slice(0, MAX_CANDIDATES - 1));
   } catch { /* Fall back to /favicon.ico. */ }
   candidates.push(new URL('/favicon.ico', home));
   const seen = new Set();
@@ -255,9 +290,8 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
     seen.add(url.href);
     try {
       const icon = await fetchLimited(url, { fetchImpl, signal, allowed, accept: 'image/*' });
-      const kind = icon?.body.length ? imageKind(icon.body) : null;
-      // An ICO with no readable entry is skipped like any unreadable candidate.
-      if (kind && (kind !== 'ico' || decodeIco(icon.body))) return icon.body;
+      const result = icon?.body.length ? await decode(icon.body) : null;
+      if (result) return result;
     } catch { if (signal.aborted) return null; }
   }
   return null;
@@ -307,7 +341,7 @@ export function createShortcutIcons({
   }
 
   async function appIcon(spec) {
-    if (!apps) return null;
+    if (!apps || typeof spec !== 'string' || !spec || spec.startsWith('-')) return null;
     let bundle = spec;
     if (!path.isAbsolute(spec)) bundle = String((await run(OSASCRIPT, ['-l', 'JavaScript', '-e', APP_ICON_SCRIPT, spec], { timeout: APP_TIMEOUT_MS })).stdout).trim();
     if (!bundle || !path.isAbsolute(bundle)) return null;
@@ -333,8 +367,7 @@ export function createShortcutIcons({
     if (await readCache(`${base}.miss`, SITE_MISS_TTL_MS)) return null;
     // Without network an expired picture is still better than none.
     if (!network) return readCache(`${base}.png`);
-    const raw = await fetchFavicon(origin, { fetchImpl });
-    const png = raw ? await normalizeIcon(raw, sharp, { backdrop: true }) : null;
+    const png = await fetchFavicon(origin, { fetchImpl, decode: body => normalizeIcon(body, sharp, { backdrop: true }) });
     await ensureDir();
     if (png) { await writeAtomic(path.join(cacheDir, `${base}.png`), png); await fs.rm(path.join(cacheDir, `${base}.miss`), { force: true }); }
     else await writeAtomic(path.join(cacheDir, `${base}.miss`), String(now()));

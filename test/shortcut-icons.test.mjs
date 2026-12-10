@@ -71,6 +71,7 @@ test('each shortcut kind maps to one picture source; the icon field wins', () =>
   assert.equal(iconSource({ type: 'url', url: 'http://localhost:3000/x' }).origin, 'http://localhost:3000');
   assert.equal(iconSource({ type: 'url', url: 'mailto:me@example.com' }).kind, 'glyph');
   assert.equal(iconSource({ type: 'url', url: 'not a url' }), null);
+  assert.equal(iconSource({ type: 'app', app: '-e' }), null, 'never an osascript option');
 });
 
 test('ICO: the largest entry wins, PNG or BMP; a PNG wins a tie', async () => {
@@ -241,7 +242,7 @@ test('store: app icons resolve in the background and are cached by bundle path a
   assert.deepEqual(calls, [['Fake'], [bundle, calls[1][1]]], 'resolve the name, then draw that bundle');
   assert.equal(icons.iconFor({ type: 'app', app: bundle }) ?? await eventually(() => icons.iconFor({ type: 'app', app: bundle })), id, 'a full path reaches the same picture');
   assert.equal(calls.length, 2, 'the drawn picture is reused from disk');
-  assert.deepEqual((await readdir(cacheDir)).filter(name => !name.endsWith('.png')), [], 'no temporary files are left');
+  assert.ok((await readdir(cacheDir)).every(name => /^app-[0-9a-f]{32}\.png$/.test(name)), 'only final cache files remain (no draw-* or .tmp files)');
 
   // A fresh process finds it on disk without drawing again.
   const again = createShortcutIcons({ cacheDir, sharp, run: async (file, args) => { if (args.length > 5) throw new Error('should not draw'); return { stdout: bundle }; }, apps: true });
@@ -304,4 +305,79 @@ test('store: an icon file overrides the automatic picture; symlinks are refused 
   assert.equal(icons.iconFor({ type: 'text', text: 'x', icon: link }), null);
   assert.match(await eventually(() => icons.iconFor({ type: 'url', url: 'mailto:me@example.com' })), /^[a-f0-9]{16}$/, 'mailto gets the built-in glyph');
   assert.equal(icons.image('0123456789abcdef'), null);
+});
+
+test('page scan: pathological HTML stays fast; only the head is read; huge sizes do not break it', () => {
+  const base = new URL('https://example.com/');
+  for (const html of ['<link'.repeat(110_000), '<link rel=icon '.repeat(40_000), `<head>${'<link a="'.repeat(60_000)}`]) {
+    const started = performance.now();
+    iconLinks(html, base);
+    assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
+  }
+  assert.deepEqual(iconLinks('<head><link rel="icon" href="/a.png"></head><body><link rel="icon" href="/b.png">', base).map(u => u.pathname), ['/a.png']);
+  assert.deepEqual(iconLinks(`${' '.repeat(70_000)}<link rel="icon" href="/late.png">`, base), [], 'nothing past the first 64 KB');
+  const huge = `<link rel="icon" sizes="${'16x16 '.repeat(9_000)}" href="/x.png"><link rel="icon" sizes="32x32 9999x9999" href="/y.png">`;
+  assert.deepEqual(iconLinks(huge, base).map(u => u.pathname), ['/y.png', '/x.png']);
+});
+
+test('favicon: an undecodable candidate falls through to the next; large SVGs render at icon size', async t => {
+  const bigSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096" viewBox="0 0 4096 4096"><rect width="4096" height="4096" fill="red"/></svg>';
+  const png = await normalizeIcon(Buffer.from(bigSvg), sharp);
+  assert.equal((await meta(png)).width, ICON_PX, 'a 4096-unit SVG is drawn near 128 px, under the pixel limit');
+  const boxOnly = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8000 8000"><rect width="8000" height="8000"/></svg>';
+  assert.equal((await meta(await normalizeIcon(Buffer.from(boxOnly), sharp))).width, ICON_PX);
+  const good = await ico([{ width: 32, data: await solid(32) }]);
+  const { origin, requests } = await serve(t, (req, res) => {
+    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<link rel="apple-touch-icon" href="/broken.png"><link rel="icon" href="/huge.png">'); }
+    else if (req.url === '/broken.png') { res.writeHead(200); res.end(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)])); }
+    else if (req.url === '/huge.png') { res.writeHead(200); res.end(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script/></svg>')); }
+    else { res.writeHead(200); res.end(good); }
+  });
+  const result = await fetchFavicon(origin, { decode: body => normalizeIcon(body, sharp) });
+  assert.equal((await meta(result)).width, ICON_PX);
+  assert.deepEqual(requests.map(r => r.url), ['/', '/broken.png', '/huge.png', '/favicon.ico']);
+});
+
+test('favicon: https never leads to http; only this host, its www. twin, and its port', async () => {
+  const icon = await solid(16);
+  const asked = [];
+  const pages = {
+    'https://example.test/': () => new Response('<link rel="apple-touch-icon" href="http://example.test/plain.png"><link rel="icon" sizes="96x96" href="https://cdn.example.test/cdn.png"><link rel="icon" sizes="64x64" href="https://example.test:8443/port.png"><link rel="icon" sizes="32x32" href="https://www.example.test/www.png">', { headers: { 'content-type': 'text/html' } }),
+    'https://www.example.test/www.png': () => new Response(icon),
+    'https://down.test/': () => new Response(null, { status: 302, headers: { location: 'http://down.test/' } }),
+    'https://down.test/favicon.ico': () => new Response(null, { status: 301, headers: { location: 'http://down.test/favicon.ico' } }),
+  };
+  const fetchImpl = async url => { asked.push(String(url)); return (pages[String(url)] || (() => new Response(null, { status: 404 })))(); };
+  assert.ok((await fetchFavicon('https://example.test', { fetchImpl })).equals(icon));
+  assert.deepEqual(asked, ['https://example.test/', 'https://www.example.test/www.png'], 'http, other subdomains and other ports are never asked');
+  asked.length = 0;
+  assert.equal(await fetchFavicon('https://down.test', { fetchImpl }), null);
+  assert.deepEqual(asked, ['https://down.test/', 'https://down.test/favicon.ico'], 'redirects to http are not followed');
+  asked.length = 0;
+  const wwwPage = { 'https://www.twin.test/': () => new Response(null, { status: 404 }), 'https://www.twin.test/favicon.ico': () => new Response(null, { status: 301, headers: { location: 'https://twin.test/favicon.ico' } }), 'https://twin.test/favicon.ico': () => new Response(icon) };
+  assert.ok((await fetchFavicon('https://www.twin.test', { fetchImpl: async url => { asked.push(String(url)); return (wwwPage[String(url)] || (() => new Response(null, { status: 404 })))(); } })).equals(icon));
+  assert.deepEqual(asked, ['https://www.twin.test/', 'https://www.twin.test/favicon.ico', 'https://twin.test/favicon.ico'], 'www. and the bare host are the same site');
+});
+
+test('store: at most three pictures load at once, and a repeated lookup is not loaded twice', async t => {
+  const dir = await tempDir(t);
+  const picture = await solid(32);
+  const bundles = await Promise.all(['A', 'B', 'C', 'D', 'E'].map(async name => { const bundle = path.join(dir, `${name}.app`); await mkdir(bundle); return bundle; }));
+  let running = 0, peak = 0;
+  const resolved = [];
+  const run = async (file, args) => {
+    running++; peak = Math.max(peak, running);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    running--;
+    if (args.length === 5) { resolved.push(args[4]); return { stdout: path.join(dir, `${args[4]}.app`) }; }
+    await writeFile(args[5], picture);
+    return { stdout: '' };
+  };
+  const icons = createShortcutIcons({ cacheDir: path.join(dir, 'cache'), sharp, run, apps: true });
+  const items = ['A', 'B', 'C', 'D', 'E'].map(app => ({ type: 'app', app }));
+  for (let i = 0; i < 4; i++) for (const item of items) icons.iconFor(item);
+  await eventually(() => items.every(item => icons.iconFor(item)));
+  assert.ok(peak <= 3, `peak ${peak}`);
+  assert.deepEqual(resolved.sort(), ['A', 'B', 'C', 'D', 'E'], 'each app resolved once');
+  assert.equal(bundles.length, 5);
 });
