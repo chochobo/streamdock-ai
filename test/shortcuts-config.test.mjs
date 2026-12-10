@@ -189,3 +189,15 @@ test('an icon path must be absolute; an unusable picture file only drops the pic
   assert.equal(byLabel.cmd.icon, picture);
   for (const label of ['symlink', 'too big', 'empty', 'missing', 'dir']) assert.equal(byLabel[label].icon, undefined, `${label} keeps the key without the picture`);
 });
+
+test('the shared item fixture matches the backend validator (the settings window uses the same cases)', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { cases } = JSON.parse(await readFile(new URL('./fixtures/shortcut-items.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length > 20);
+  for (const { name, valid, item } of cases) {
+    const { file } = await fixture(t, { version: 1, builtins: false, items: [item] });
+    const config = await readShortcutsConfig({ file });
+    assert.equal(config.status, 'ok', name);
+    assert.equal(config.items.length, valid ? 1 : 0, `${name}: expected ${valid ? 'valid' : 'invalid'}`);
+  }
+});

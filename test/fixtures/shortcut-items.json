@@ -1,0 +1,488 @@
+{
+ "_comment": "Shared by test/shortcuts-config.test.mjs and native/Tests/ShortcutsConfigTests.swift (#48): both sides must agree on which items are valid.",
+ "cases": [
+  {
+   "name": "app by name",
+   "valid": true,
+   "item": {
+    "label": "터미널",
+    "type": "app",
+    "app": "Terminal"
+   }
+  },
+  {
+   "name": "app by path",
+   "valid": true,
+   "item": {
+    "label": "사파리",
+    "type": "app",
+    "app": "/Applications/Safari.app"
+   }
+  },
+  {
+   "name": "https url with caption",
+   "valid": true,
+   "item": {
+    "label": "GitHub",
+    "caption": "저장소",
+    "type": "url",
+    "url": "https://github.com/"
+   }
+  },
+  {
+   "name": "upper-case scheme",
+   "valid": true,
+   "item": {
+    "label": "대문자",
+    "type": "url",
+    "url": "HTTPS://example.com/a"
+   }
+  },
+  {
+   "name": "mailto url",
+   "valid": true,
+   "item": {
+    "label": "메일",
+    "type": "url",
+    "url": "mailto:me@example.com"
+   }
+  },
+  {
+   "name": "text with newline and tab",
+   "valid": true,
+   "item": {
+    "label": "계속",
+    "type": "text",
+    "text": "줄 하나\n\t줄 둘",
+    "submit": true
+   }
+  },
+  {
+   "name": "text without submit",
+   "valid": true,
+   "item": {
+    "label": "문구",
+    "type": "text",
+    "text": "안녕하세요"
+   }
+  },
+  {
+   "name": "command with args",
+   "valid": true,
+   "item": {
+    "label": "빌드",
+    "type": "command",
+    "command": [
+     "/usr/bin/make",
+     "-C",
+     "/tmp",
+     "build"
+    ]
+   }
+  },
+  {
+   "name": "command with 16 parts",
+   "valid": true,
+   "item": {
+    "label": "많은 인자",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14"
+    ]
+   }
+  },
+  {
+   "name": "command arg of 512",
+   "valid": true,
+   "item": {
+    "label": "긴 인자",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "name": "system key",
+   "valid": true,
+   "item": {
+    "label": "볼륨 +",
+    "type": "system",
+    "system": "volume-up"
+   }
+  },
+  {
+   "name": "label of 40 graphemes",
+   "valid": true,
+   "item": {
+    "label": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "caption of 24 graphemes",
+   "valid": true,
+   "item": {
+    "label": "설명",
+    "caption": "나나나나나나나나나나나나나나나나나나나나나나나나",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "combining marks count as one",
+   "valid": true,
+   "item": {
+    "label": "éééééééééééééééééééééééééééééééééééééééé",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "unknown fields are allowed",
+   "valid": true,
+   "item": {
+    "label": "메모",
+    "type": "app",
+    "app": "Notes",
+    "note": "손으로 쓴 메모",
+    "icon": "/Users/me/icon.png"
+   }
+  },
+  {
+   "name": "empty label",
+   "valid": false,
+   "item": {
+    "label": "",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "blank label",
+   "valid": false,
+   "item": {
+    "label": "   ",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "label of 41 graphemes",
+   "valid": false,
+   "item": {
+    "label": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "caption of 25 graphemes",
+   "valid": false,
+   "item": {
+    "label": "설명",
+    "caption": "나나나나나나나나나나나나나나나나나나나나나나나나나",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "label with control",
+   "valid": false,
+   "item": {
+    "label": "a\u0007b",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "label with zero width space",
+   "valid": false,
+   "item": {
+    "label": "a​b",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "label with ZWJ emoji",
+   "valid": false,
+   "item": {
+    "label": "👨‍👩",
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "number label",
+   "valid": false,
+   "item": {
+    "label": 5,
+    "type": "app",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "no type",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "unknown type",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "shell",
+    "app": "Notes"
+   }
+  },
+  {
+   "name": "app starting with dash",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "-a evil"
+   }
+  },
+  {
+   "name": "empty app",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": ""
+   }
+  },
+  {
+   "name": "app over 120",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "app",
+    "app": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "file url",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "file:///etc/passwd"
+   }
+  },
+  {
+   "name": "javascript url",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "javascript:alert(1)"
+   }
+  },
+  {
+   "name": "url without scheme",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "github.com"
+   }
+  },
+  {
+   "name": "https without host",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "url",
+    "url": "https://"
+   }
+  },
+  {
+   "name": "empty text",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": ""
+   }
+  },
+  {
+   "name": "blank text",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": " \n "
+   }
+  },
+  {
+   "name": "text with bell",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": "a\u0007b"
+   }
+  },
+  {
+   "name": "text over 2000",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+   }
+  },
+  {
+   "name": "string submit",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": "a",
+    "submit": "yes"
+   }
+  },
+  {
+   "name": "number submit",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "text",
+    "text": "a",
+    "submit": 1
+   }
+  },
+  {
+   "name": "relative command",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "ls"
+    ]
+   }
+  },
+  {
+   "name": "string command",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": "/bin/ls"
+   }
+  },
+  {
+   "name": "empty command",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": []
+   }
+  },
+  {
+   "name": "17 command parts",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15"
+    ]
+   }
+  },
+  {
+   "name": "arg over 512",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   }
+  },
+  {
+   "name": "NUL in arg",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     "a\u0000b"
+    ]
+   }
+  },
+  {
+   "name": "number arg",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "command",
+    "command": [
+     "/bin/echo",
+     3
+    ]
+   }
+  },
+  {
+   "name": "bad system",
+   "valid": false,
+   "item": {
+    "label": "x",
+    "type": "system",
+    "system": "rm-rf"
+   }
+  },
+  {
+   "name": "not an object",
+   "valid": false,
+   "item": [
+    "label",
+    "x"
+   ]
+  }
+ ]
+}
