@@ -57,6 +57,7 @@ private enum Page: String, CaseIterable, Identifiable {
     case device = "기기"
     case agents = "에이전트와 사용량"
     case settings = "설정"
+    case shortcuts = "바로가기"
     case providers = "외부 서비스"
     case reviews = "요청 검토"
     case diagnostics = "연결과 진단"
@@ -66,6 +67,7 @@ private enum Page: String, CaseIterable, Identifiable {
         case .device: return "square.grid.3x3"
         case .agents: return "person.2.wave.2"
         case .settings: return "gearshape"
+        case .shortcuts: return "bolt"
         case .providers: return "network"
         case .reviews: return "checklist"
         case .diagnostics: return "checkmark.shield"
@@ -103,6 +105,7 @@ private struct MainView: View {
                 case .device: DeviceView(client: client, openReviews: { page = .reviews })
                 case .agents: AgentsView(client: client)
                 case .settings: PreferencesView(client: client)
+                case .shortcuts: ShortcutsSettingsView(client: client)
                 case .providers: ProviderSettingsView(client: client)
                 case .reviews: ReviewPanel(client: client)
                 case .diagnostics: DiagnosticsView(client: client, service: service)
