@@ -66,7 +66,17 @@ private let systemNames: [String: String] = ["volume-up": "볼륨 올리기", "v
         message = applied ? "저장했습니다. 기기의 바로가기 화면에 반영됩니다." : "저장했습니다. 앱 엔진에 연결되지 않아 기기에는 다음에 연결될 때 반영됩니다."
     }
 
+    /// Device shown in the placement grid, its open page, and pages added but still empty.
+    @Published var gridModel = DeviceGrid.xl.model
+    @Published var page = 1
+    @Published var extraPages: [String: Int] = [:]
+
     func add(_ entry: ShortcutEntry) {
+        var entry = entry
+        // On a device where the user places keys, a new key gets a visible cell right away.
+        for grid in DeviceGrid.all where document.usesGrid(grid) {
+            if let place = document.firstFreePlace(on: grid) { entry.setPlace(place, on: grid) }
+        }
         document.items.append(entry)
         selection = entry.id
         message = nil
@@ -95,6 +105,7 @@ struct ShortcutsSettingsView: View {
     @ObservedObject var client: BackendClient
     @ObservedObject var model: ShortcutsEditorModel
     @State private var confirmReload = false
+    @State private var showGrid = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -112,7 +123,12 @@ struct ShortcutsSettingsView: View {
                 HStack(spacing: 0) {
                     itemList.frame(width: 280)
                     Divider()
-                    editor.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showGrid {
+                        ShortcutsGridView(model: model, edit: { model.selection = $0; showGrid = false })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        editor.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
             Divider()
@@ -133,6 +149,8 @@ struct ShortcutsSettingsView: View {
             Toggle("내장 시스템 키 표시 (볼륨 +, 볼륨 −, 음소거, 화면끄기, 보호기)", isOn: Binding(get: { model.document.builtins }, set: { model.document.builtins = $0 }))
                 .disabled(model.loadError != nil)
             Text(capacityText).font(.caption).foregroundStyle(.secondary)
+            Picker("보기", selection: $showGrid) { Text("항목 편집").tag(false); Text("배치(페이지·칸)").tag(true) }
+                .pickerStyle(.segmented).frame(width: 260).disabled(model.loadError != nil)
         }
     }
 
@@ -146,7 +164,12 @@ struct ShortcutsSettingsView: View {
         VStack(spacing: 0) {
             List(selection: $model.selection) {
                 ForEach(model.document.items) { entry in
-                    ShortcutRow(entry: entry).tag(entry.id)
+                    // In the grid view a row can be dragged onto a cell (#51); otherwise rows reorder.
+                    if showGrid && entry.isEditable {
+                        ShortcutRow(entry: entry).tag(entry.id).draggable(ShortcutsGridView.payload(.item(entry.id)))
+                    } else {
+                        ShortcutRow(entry: entry).tag(entry.id)
+                    }
                 }
                 .onMove { model.document.items.move(fromOffsets: $0, toOffset: $1) }
                 .onDelete { model.document.items.remove(atOffsets: $0) }
@@ -243,7 +266,7 @@ private struct ShortcutRow: View {
 }
 
 /// The item's own `icon` image if set, the app's icon for app items, otherwise a symbol.
-private struct ShortcutIcon: View {
+struct ShortcutIcon: View {
     var entry: ShortcutEntry
 
     var body: some View {
