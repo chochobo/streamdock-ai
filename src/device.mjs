@@ -223,6 +223,13 @@ export function keyTileSvg(key = {}) {
     return `<svg width="96" height="96" xmlns="http://www.w3.org/2000/svg">${background}${icon}${labels}</svg>`;
   }
   if (state === 'empty') return `<svg width="96" height="96" xmlns="http://www.w3.org/2000/svg">${background}</svg>`;
+  // Shortcut pictures (#47): the picture alone, without the label. Only a base64 PNG
+  // data: URI is embedded, so the SVG never points at a file or the network. Hold-only
+  // (command) keys keep their amber top edge.
+  if (key.kind === 'feature' && typeof key.iconHref === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(key.iconHref)) {
+    const edge = state === 'blocked' ? `<rect x="0" y="0" width="96" height="4" fill="${color}"/>` : '';
+    return `<svg width="96" height="96" xmlns="http://www.w3.org/2000/svg">${background}${edge}<image x="10" y="10" width="76" height="76" href="${key.iconHref}"/></svg>`;
+  }
   // Keep the absolute value, percentage and bar tied to the same observation.
   // The collector's physical-memory calculation is an estimate, not an Apple API.
   const memory = key.memory;

@@ -81,3 +81,17 @@ test('English mode translates built-in keys but never the user labels', () => {
   assert.deepEqual([builtin.label, builtin.caption], ['Mute', 'Toggle']);
   assert.deepEqual([mine.label, mine.caption], ['음소거', '전환']);
 });
+
+test('a shortcut picture id reaches the key; paths and malformed ids never do (#47)', () => {
+  const items = featureItems('shortcuts', { shortcuts: { status: 'ok', skipped: 0, items: [
+    user('sc-0-aaaaaaaa', { iconId: '0123456789abcdef', icon: '/Users/me/secret.png' }),
+    user('sc-1-bbbbbbbb', { iconId: '/etc/passwd' }),
+    user('sc-2-cccccccc'),
+  ] } });
+  assert.deepEqual(items.map(i => i.icon), ['0123456789abcdef', undefined, undefined]);
+  assert.ok(items.every(i => !JSON.stringify(i).includes('secret.png')), 'the icon path stays out of the key and its detail');
+  const router = createModeRouter();
+  router.openMode('shortcuts');
+  const plan = router.planPage({ items: [...items, { id: 'x', label: 'X', icon: 'not-an-id' }], availability: { shortcuts: true }, layout: layoutFor(PROFILES.xl) });
+  assert.deepEqual(plan.keys.slice(0, 4).map(k => k.icon), ['0123456789abcdef', undefined, undefined, undefined]);
+});

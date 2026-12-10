@@ -587,3 +587,23 @@ test('clear failure never reports connected and retry clears before repaint',asy
   const retry=writes.slice(before);assert.equal(retry[2].subarray(6,9).toString('ascii'),'CLE');assert.equal(retry[3].subarray(6,9).toString('ascii'),'STP');assert.equal(retry[4].subarray(6,9).toString('ascii'),'BAT');
   const afterInitial=writes.length;assert.equal(await device.render([{index:0,label:'프로젝트',state:'working'}]),true);assert.ok(writes.length>afterInitial,'application frame must be repainted');await device.stop();
 });
+
+test('a shortcut key with a picture draws only the picture; a bad picture falls back to the text key (#47)', async () => {
+  const png = await sharp({ create: { width: 128, height: 128, channels: 4, background: { r: 20, g: 120, b: 240, alpha: 1 } } }).png().toBuffer();
+  const href = `data:image/png;base64,${png.toString('base64')}`;
+  const base = { index: 0, id: 'sc-0-aaaaaaaa', kind: 'feature', state: 'idle', label: '메일', caption: '앱 열기', icon: '0123456789abcdef' };
+  const pictured = keyTileSvg({ ...base, iconHref: href });
+  assert.match(pictured, /<image x="10" y="10" width="76" height="76" href="data:image\/png;base64,/);
+  assert.doesNotMatch(pictured, /<text/, 'no label on a picture key');
+  assert.doesNotMatch(pictured, /height="4"/, 'no status edge on an ordinary picture key');
+  assert.match(keyTileSvg({ ...base, state: 'blocked', iconHref: href }), /<rect x="0" y="0" width="96" height="4" fill="#ffad78"\/>/, 'hold-only keys keep the amber edge');
+  const { data, info } = await sharp(Buffer.from(pictured)).raw().toBuffer({ resolveWithObject: true });
+  const at = (48 * info.width + 48) * info.channels;
+  assert.deepEqual([data[at], data[at + 1], data[at + 2]], [20, 120, 240], 'the picture is rendered into the tile');
+  for (const iconHref of [undefined, 'file:///etc/hosts', 'https://example.com/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', `${href}"/><image href="file:///x`]) {
+    const svg = keyTileSvg({ ...base, iconHref });
+    assert.match(svg, />메일<\/text>/, 'text key');
+    assert.doesNotMatch(svg, /<image/);
+  }
+  assert.doesNotMatch(keyTileSvg({ ...base, kind: 'control', iconHref: href }), /<image/, 'only feature keys take pictures');
+});
