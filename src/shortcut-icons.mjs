@@ -315,7 +315,16 @@ const defaultLookup = host => dns.promises.lookup(host, { all: true, verbatim: t
  * changes its answer in between (DNS rebinding) is not caught, which is why the
  * request is a cookie-less GET whose answer is only ever drawn.
  */
-export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETCH_TIMEOUT_MS, decode = recognised, lookup = defaultLookup } = {}) {
+export async function fetchFavicon(origin, { timeoutMs = FETCH_TIMEOUT_MS, ...options } = {}) {
+  // A referenced timer, unlike AbortSignal.timeout(), keeps the process alive
+  // until it fires, so a stalled request or resolver always ends at the limit.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('favicon time limit')), timeoutMs);
+  try { return await searchFavicon(origin, options, controller.signal); }
+  finally { clearTimeout(timer); }
+}
+
+async function searchFavicon(origin, { fetchImpl = fetch, decode = recognised, lookup = defaultLookup }, signal) {
   const home = new URL(origin);
   if (home.protocol !== 'http:' && home.protocol !== 'https:') return null;
   const host = home.hostname.toLowerCase();
@@ -325,15 +334,17 @@ export async function fetchFavicon(origin, { fetchImpl = fetch, timeoutMs = FETC
   const sameSite = url => (url.protocol === 'https:' || (url.protocol === 'http:' && home.protocol === 'http:')) &&
     !url.username && !url.password && url.port === home.port && [bare, `www.${bare}`].includes(url.hostname.toLowerCase());
   const otherShape = url => url.protocol === 'https:' && url.port === '' && !url.username && !url.password && !net.isIP(url.hostname.replace(/^\[|\]$/g, ''));
-  const signal = AbortSignal.timeout(timeoutMs);
   const otherHost = async url => {
     if (!otherShape(url) || signal.aborted) return false;
+    // A slow resolver must not outlive the time limit. The listener is removed
+    // afterwards so lookups do not pile listeners onto the shared signal.
+    let onAbort;
+    const aborted = new Promise((_, reject) => { onAbort = () => reject(signal.reason); signal.addEventListener('abort', onAbort, { once: true }); });
     try {
-      // A slow resolver must not outlive the time limit.
-      const aborted = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
       const addresses = await Promise.race([lookup(url.hostname), aborted]);
       return Array.isArray(addresses) && addresses.length > 0 && addresses.every(entry => publicAddress(entry?.address));
     } catch { return false; }
+    finally { signal.removeEventListener('abort', onAbort); }
   };
   const iconAllowed = async url => sameSite(url) || otherHost(url);
   const candidates = [];
