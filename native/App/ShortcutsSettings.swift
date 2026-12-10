@@ -9,144 +9,24 @@ import UniformTypeIdentifiers
 private let typeNames: [String: String] = ["app": "앱", "url": "링크", "text": "문구", "command": "명령", "system": "시스템 키"]
 private let systemNames: [String: String] = ["volume-up": "볼륨 올리기", "volume-down": "볼륨 내리기", "mute": "음소거 전환", "display-sleep": "화면 끄기", "screensaver": "화면보호기 시작"]
 
-struct ShortcutsSettingsView: View {
-    @ObservedObject var client: BackendClient
-    @State private var document = ShortcutsDocument.empty()
-    @State private var loadedData: Data?
-    @State private var baseline: Data?
-    @State private var loadError: String?
-    @State private var selection: ShortcutEntry.ID?
-    @State private var problems: [String] = []
-    @State private var message: String?
-    @State private var saving = false
+/// Editing state, owned by the main window so unsaved edits survive switching sidebar pages.
+@MainActor final class ShortcutsEditorModel: ObservableObject {
+    @Published var document = ShortcutsDocument.empty()
+    @Published var loadError: String?
+    @Published var selection: ShortcutEntry.ID?
+    /// Set by a refused save; the footer then lists the live problems until they are fixed.
+    @Published var showProblems = false
+    @Published var message: String?
+    @Published private(set) var saving = false
+    @Published private(set) var loaded = false
+    private var loadedData: Data?
+    private var baseline: Data?
     private let file = ShortcutsFile(url: ShortcutsFile.defaultURL)
 
-    private var dirty: Bool { (try? document.serialized()) != baseline }
+    var dirty: Bool { loaded && (try? document.serialized()) != baseline }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.padding([.horizontal, .top], 20).padding(.bottom, 12)
-            Divider()
-            if let loadError {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label(loadError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
-                    Text("파일을 직접 고친 뒤 다시 불러오세요. 이 상태에서는 설정 창이 파일을 덮어쓰지 않습니다.").font(.callout).foregroundStyle(.secondary)
-                    Button("다시 불러오기") { load() }
-                }
-                .padding(20)
-                Spacer()
-            } else {
-                HStack(spacing: 0) {
-                    itemList.frame(width: 280)
-                    Divider()
-                    editor.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            Divider()
-            footer.padding(12)
-        }
-        .onAppear { if baseline == nil && loadError == nil { load() } }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("바로가기").font(.largeTitle.bold())
-            Text("기기의 `기능` → `바로가기` 화면에 나올 키를 고칩니다. 저장하면 기기 화면에 바로 반영됩니다.")
-                .foregroundStyle(.secondary)
-            Toggle("내장 시스템 키 표시 (볼륨 +, 볼륨 −, 음소거, 화면끄기, 보호기)", isOn: Binding(get: { document.builtins }, set: { document.builtins = $0 }))
-                .disabled(loadError != nil)
-            Text(capacityText).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var capacityText: String {
-        let total = document.items.count + (document.builtins ? ShortcutsLimits.systemActions.count : 0)
-        let xlPages = max(1, Int((Double(total) / 26).rounded(.up)))
-        return "키 \(total)개 · 한 쪽에 XL은 26개, 293S는 12개가 들어가고 넘치면 다음 쪽으로 이어집니다(XL 기준 \(xlPages)쪽). 내장 키는 내 항목 뒤에 붙습니다."
-    }
-
-    private var itemList: some View {
-        VStack(spacing: 0) {
-            List(selection: $selection) {
-                ForEach(document.items) { entry in
-                    ShortcutRow(entry: entry).tag(entry.id)
-                }
-                .onMove { document.items.move(fromOffsets: $0, toOffset: $1) }
-                .onDelete { document.items.remove(atOffsets: $0) }
-            }
-            .overlay {
-                if document.items.isEmpty {
-                    Text("아직 바로가기가 없습니다.\n아래 + 로 추가하세요.").multilineTextAlignment(.center).foregroundStyle(.secondary)
-                }
-            }
-            Divider()
-            HStack(spacing: 6) {
-                Menu {
-                    Button("앱…") { addApp() }
-                    ForEach(["url", "text", "command", "system"], id: \.self) { type in
-                        Button(typeNames[type] ?? type) { add(ShortcutEntry(type: type)) }
-                    }
-                } label: { Image(systemName: "plus") }
-                .menuStyle(.borderlessButton).fixedSize()
-                .disabled(document.items.count >= ShortcutsLimits.maxItems)
-                Button { removeSelected() } label: { Image(systemName: "minus") }
-                    .buttonStyle(.borderless).disabled(selection == nil)
-                Spacer()
-                Text("끌어서 순서 변경").font(.caption).foregroundStyle(.secondary)
-            }.padding(8)
-        }
-    }
-
-    @ViewBuilder private var editor: some View {
-        if let id = selection, let index = document.items.firstIndex(where: { $0.id == id }) {
-            ShortcutEditor(entry: Binding(
-                get: { document.items.indices.contains(index) ? document.items[index] : ShortcutEntry(raw: NSNull()) },
-                set: { if document.items.indices.contains(index) { document.items[index] = $0 } }
-            ))
-            .id(id)
-        } else {
-            Text("왼쪽 목록에서 항목을 고르세요.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private var footer: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(problems.prefix(5), id: \.self) { Text($0).foregroundStyle(.red) }
-                if problems.count > 5 { Text("그 밖에 \(problems.count - 5)개").foregroundStyle(.red) }
-                if let message { Text(message).foregroundStyle(.secondary) }
-            }.font(.callout).textSelection(.enabled)
-            Spacer()
-            Button("다시 불러오기") { load() }.disabled(saving)
-            Button("저장") { Task { await save() } }
-                .keyboardShortcut(.defaultAction)
-                .disabled(saving || loadError != nil || !dirty)
-        }
-    }
-
-    private func add(_ entry: ShortcutEntry) {
-        document.items.append(entry)
-        selection = entry.id
-        problems = []
-        message = nil
-    }
-
-    private func addApp() {
-        guard let url = pickApp() else { return }
-        var entry = ShortcutEntry(type: "app")
-        entry.set("app", url.path)
-        entry.set("label", String(url.deletingPathExtension().lastPathComponent.prefix(ShortcutsLimits.maxLabel)))
-        add(entry)
-    }
-
-    private func removeSelected() {
-        guard let id = selection, let index = document.items.firstIndex(where: { $0.id == id }) else { return }
-        document.items.remove(at: index)
-        selection = document.items.indices.contains(index) ? document.items[index].id : document.items.last?.id
-    }
-
-    private func load() {
-        problems = []
+    func load() {
+        showProblems = false
         message = nil
         do {
             let result = try file.load()
@@ -161,27 +41,169 @@ struct ShortcutsSettingsView: View {
             document = .empty()
             selection = nil
         }
+        loaded = true
     }
 
-    private func save() async {
-        problems = document.problems()
-        guard problems.isEmpty else { message = "고칠 항목이 있어 저장하지 않았습니다."; return }
+    func save(client: BackendClient) async {
+        guard document.problems().isEmpty else {
+            showProblems = true
+            message = "고칠 항목이 있어 저장하지 않았습니다."
+            return
+        }
         saving = true
         defer { saving = false }
         do {
-            try file.save(document, expecting: loadedData)
-            loadedData = try file.readData()
-            baseline = try document.serialized()
-        } catch ShortcutsFileError.invalid(let list) {
-            problems = list
-            message = "고칠 항목이 있어 저장하지 않았습니다."
-            return
+            let written = try file.save(document, expecting: loadedData)
+            loadedData = written
+            baseline = written
+            showProblems = false
         } catch {
             message = error.localizedDescription
             return
         }
+        // The file is already replaced; the device refresh runs whatever happened above.
         let applied = await client.reloadShortcuts()
         message = applied ? "저장했습니다. 기기의 바로가기 화면에 반영됩니다." : "저장했습니다. 앱 엔진에 연결되지 않아 기기에는 다음에 연결될 때 반영됩니다."
+    }
+
+    func add(_ entry: ShortcutEntry) {
+        document.items.append(entry)
+        selection = entry.id
+        message = nil
+    }
+
+    func removeSelected() {
+        guard let id = selection, let index = document.items.firstIndex(where: { $0.id == id }) else { return }
+        document.items.remove(at: index)
+        selection = document.items.indices.contains(index) ? document.items[index].id : document.items.last?.id
+    }
+
+    /// Looks the item up by id on every read and write, so a late field commit after a
+    /// reorder or delete can never land on a different item.
+    func binding(for id: ShortcutEntry.ID) -> Binding<ShortcutEntry> {
+        Binding(
+            get: { [weak self] in self?.document.items.first { $0.id == id } ?? ShortcutEntry(raw: NSNull()) },
+            set: { [weak self] value in
+                guard let self, let index = self.document.items.firstIndex(where: { $0.id == id }) else { return }
+                self.document.items[index] = value
+            }
+        )
+    }
+}
+
+struct ShortcutsSettingsView: View {
+    @ObservedObject var client: BackendClient
+    @ObservedObject var model: ShortcutsEditorModel
+    @State private var confirmReload = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header.padding([.horizontal, .top], 20).padding(.bottom, 12)
+            Divider()
+            if let loadError = model.loadError {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
+                    Text("파일을 직접 고친 뒤 다시 불러오세요. 이 상태에서는 설정 창이 파일을 덮어쓰지 않습니다.").font(.callout).foregroundStyle(.secondary)
+                    Button("다시 불러오기") { model.load() }
+                }
+                .padding(20)
+                Spacer()
+            } else {
+                HStack(spacing: 0) {
+                    itemList.frame(width: 280)
+                    Divider()
+                    editor.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            Divider()
+            footer.padding(12)
+        }
+        .onAppear { if !model.loaded { model.load() } }
+        .confirmationDialog("저장하지 않은 변경을 버리고 파일을 다시 불러올까요?", isPresented: $confirmReload) {
+            Button("버리고 다시 불러오기", role: .destructive) { model.load() }
+            Button("취소", role: .cancel) {}
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("바로가기").font(.largeTitle.bold())
+            Text("기기의 `기능` → `바로가기` 화면에 나올 키를 고칩니다. 저장하면 기기 화면에 바로 반영됩니다.")
+                .foregroundStyle(.secondary)
+            Toggle("내장 시스템 키 표시 (볼륨 +, 볼륨 −, 음소거, 화면끄기, 보호기)", isOn: Binding(get: { model.document.builtins }, set: { model.document.builtins = $0 }))
+                .disabled(model.loadError != nil)
+            Text(capacityText).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var capacityText: String {
+        let total = model.document.editableCount + (model.document.builtins ? ShortcutsLimits.systemActions.count : 0)
+        let xlPages = max(1, Int((Double(total) / 26).rounded(.up)))
+        return "키 \(total)개 · 한 쪽에 XL은 26개, 293S는 12개가 들어가고 넘치면 다음 쪽으로 이어집니다(XL 기준 \(xlPages)쪽). 내장 키는 내 항목 뒤에 붙습니다."
+    }
+
+    private var itemList: some View {
+        VStack(spacing: 0) {
+            List(selection: $model.selection) {
+                ForEach(model.document.items) { entry in
+                    ShortcutRow(entry: entry).tag(entry.id)
+                }
+                .onMove { model.document.items.move(fromOffsets: $0, toOffset: $1) }
+                .onDelete { model.document.items.remove(atOffsets: $0) }
+            }
+            .overlay {
+                if model.document.items.isEmpty {
+                    Text("아직 바로가기가 없습니다.\n아래 + 로 추가하세요.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            HStack(spacing: 6) {
+                Menu {
+                    Button("앱…") { addApp() }
+                    ForEach(["url", "text", "command", "system"], id: \.self) { type in
+                        Button(typeNames[type] ?? type) { model.add(ShortcutEntry(type: type)) }
+                    }
+                } label: { Image(systemName: "plus") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .disabled(model.document.editableCount >= ShortcutsLimits.maxItems)
+                Button { model.removeSelected() } label: { Image(systemName: "minus") }
+                    .buttonStyle(.borderless).disabled(model.selection == nil)
+                Spacer()
+                Text("끌어서 순서 변경").font(.caption).foregroundStyle(.secondary)
+            }.padding(8)
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        if let id = model.selection, model.document.items.contains(where: { $0.id == id }) {
+            ShortcutEditor(entry: model.binding(for: id)).id(id)
+        } else {
+            Text("왼쪽 목록에서 항목을 고르세요.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var footer: some View {
+        let problems = model.showProblems ? model.document.problems() : []
+        return HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(problems.prefix(5), id: \.self) { Text($0).foregroundStyle(.red) }
+                if problems.count > 5 { Text("그 밖에 \(problems.count - 5)개").foregroundStyle(.red) }
+                if let message = model.message, !(model.showProblems && problems.isEmpty) { Text(message).foregroundStyle(.secondary) }
+            }.font(.callout).textSelection(.enabled)
+            Spacer()
+            Button("다시 불러오기") { if model.dirty { confirmReload = true } else { model.load() } }.disabled(model.saving)
+            Button("저장") { Task { await model.save(client: client) } }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.saving || model.loadError != nil || !model.dirty)
+        }
+    }
+
+    private func addApp() {
+        guard let url = pickApp() else { return }
+        var entry = ShortcutEntry(type: "app")
+        entry.set("app", url.path)
+        entry.set("label", String(url.deletingPathExtension().lastPathComponent.prefix(ShortcutsLimits.maxLabel)))
+        model.add(entry)
     }
 }
 
@@ -234,9 +256,9 @@ private struct ShortcutIcon: View {
 
     private var image: NSImage? {
         let icon = entry.string("icon")
-        if icon.hasPrefix("/"), let image = NSImage(contentsOfFile: icon) { return image }
-        guard entry.type == "app", let path = appPath(entry.string("app")) else { return nil }
-        return NSWorkspace.shared.icon(forFile: path)
+        if icon.hasPrefix("/"), let image = ImageCache.picture(icon) { return image }
+        guard entry.type == "app" else { return nil }
+        return ImageCache.appIcon(entry.string("app"))
     }
 
     private var symbol: String {
@@ -248,6 +270,27 @@ private struct ShortcutIcon: View {
         case "system": return "speaker.wave.2"
         default: return "questionmark.square.dashed"
         }
+    }
+}
+
+/// Pictures and app icons for the list, loaded once per path instead of on every redraw.
+/// A picture replaced at the same path shows again after the app restarts.
+@MainActor private enum ImageCache {
+    private static var pictures: [String: NSImage?] = [:]
+    private static var apps: [String: NSImage?] = [:]
+
+    static func picture(_ path: String) -> NSImage? {
+        if let cached = pictures[path] { return cached }
+        let image = NSImage(contentsOfFile: path)
+        pictures[path] = image
+        return image
+    }
+
+    static func appIcon(_ value: String) -> NSImage? {
+        if let cached = apps[value] { return cached }
+        let image = appPath(value).map { NSWorkspace.shared.icon(forFile: $0) }
+        apps[value] = image
+        return image
     }
 }
 
@@ -360,14 +403,15 @@ private struct ShortcutEditor: View {
     @ViewBuilder private var iconFields: some View {
         let path = entry.string("icon")
         HStack {
-            if path.hasPrefix("/"), let image = NSImage(contentsOfFile: path) {
+            if path.hasPrefix("/"), let image = ImageCache.picture(path) {
                 Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
             }
             TextField("이미지", text: optionalField("icon"), prompt: Text("비워 두면 자동 아이콘"))
-            Button("선택…") { if let url = pickFile(title: "아이콘 이미지 선택", types: [.image]) { entry.set("icon", url.path) } }
+            Button("선택…") { if let url = pickFile(title: "아이콘 이미지 선택", types: [.png, .jpeg, .gif, .webP, .svg, .ico]) { entry.set("icon", url.path) } }
             Button("지우기") { entry.set("icon", nil) }.disabled(entry.fields?["icon"] == nil)
         }
-        Text("고른 이미지가 자동 아이콘 대신 키에 쓰입니다.").font(.caption).foregroundStyle(.secondary)
+        Text("PNG·JPEG·GIF·WebP·SVG·ICO 파일(1MB 이하)을 자동 아이콘 대신 키에 씁니다. 파일이 없거나 쓸 수 없으면 기기에서는 글자 키로 나옵니다.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     private var rawText: String {

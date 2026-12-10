@@ -79,6 +79,7 @@ private struct MainView: View {
     @ObservedObject var client: BackendClient
     @ObservedObject private var service: BackendService
     @State private var page: Page? = .device
+    @StateObject private var shortcuts = ShortcutsEditorModel()
 
     init(client: BackendClient) {
         self.client = client
@@ -105,7 +106,7 @@ private struct MainView: View {
                 case .device: DeviceView(client: client, openReviews: { page = .reviews })
                 case .agents: AgentsView(client: client)
                 case .settings: PreferencesView(client: client)
-                case .shortcuts: ShortcutsSettingsView(client: client)
+                case .shortcuts: ShortcutsSettingsView(client: client, model: shortcuts)
                 case .providers: ProviderSettingsView(client: client)
                 case .reviews: ReviewPanel(client: client)
                 case .diagnostics: DiagnosticsView(client: client, service: service)
