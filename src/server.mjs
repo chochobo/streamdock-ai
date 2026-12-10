@@ -1309,6 +1309,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/status') return send(res, 200, { ...nativePublicSnapshot(snapshot, req), connection: publicConnection() });
     if (req.method === 'POST' && url.pathname === '/api/refresh') {
       if (req.headers.origin !== `http://${host}`) return send(res, 403, { error: 'Invalid origin' });
+      // The settings window saves shortcuts.json itself and then asks for a refresh (#48).
+      // Only the user's own file is re-read; this request carries no shortcut content.
+      shortcutsConfig = await readShortcutsConfig();
       return send(res, 200, { ...nativePublicSnapshot(await refresh(), req), connection: publicConnection() });
     }
     if (req.method === 'POST' && url.pathname === '/api/usage/refresh') {

@@ -416,6 +416,19 @@ struct DashboardState: Decodable {
         }
     }
 
+    /// After the settings window saved shortcuts.json, asks the backend to re-read it
+    /// and redraw (#48). The request carries no shortcut content.
+    func reloadShortcuts() async -> Bool {
+        do {
+            let (_, response) = try await session.data(for: request("/api/refresh", method: "POST"))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            await refresh()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func refreshUsage() async {
         do {
             let (_, response) = try await session.data(for: request("/api/usage/refresh", method: "POST"))
