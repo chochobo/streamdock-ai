@@ -14,7 +14,8 @@ struct ShortcutsGridView: View {
     var body: some View {
         let grid = grid
         let arranged = model.document.arrangement(on: grid)
-        let pages = max(1, (arranged.order.count + grid.cap - 1) / grid.cap) + model.extraPages[grid.model, default: 0]
+        let computed = max(1, (arranged.order.count + grid.cap - 1) / grid.cap)
+        let pages = min(ShortcutPlacement.maxPages, max(computed, model.openedPages[grid.model, default: 0]))
         let page = min(max(1, model.page), pages)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -31,10 +32,11 @@ struct ShortcutsGridView: View {
                         Button("\(number)쪽") { model.page = number }
                             .buttonStyle(.bordered).tint(number == page ? .accentColor : nil)
                     }
-                    Button { model.extraPages[grid.model, default: 0] += 1; model.page = pages + 1 } label: { Image(systemName: "plus") }
+                    Button { model.openedPages[grid.model] = pages + 1; model.page = pages + 1 } label: { Image(systemName: "plus") }
                         .disabled(pages >= ShortcutPlacement.maxPages).help("쪽 추가")
                     Spacer()
-                    Button("이 쪽 삭제") { confirmDelete = true }.disabled(pages <= 1)
+                    // Only a page holding placed keys, or an empty page added with +, can be deleted.
+                    Button("이 쪽 삭제") { confirmDelete = true }.disabled(pages <= 1 || (page <= computed && !model.document.usesGrid(grid)))
                 }
                 VStack(spacing: 6) {
                     ForEach(0..<grid.rows, id: \.self) { row in
@@ -48,13 +50,17 @@ struct ShortcutsGridView: View {
                 unplaceZone
                 Text("끌어서 칸을 옮기고, 놓인 키 위에 놓으면 자리를 바꿉니다. 흐린 키는 자동 배치(위치 없음)라 다른 키 뒤로 밀릴 수 있습니다. 처음 끌어 놓으면 이 기기의 모든 키가 지금 자리에 고정됩니다. 회색 칸은 요약·뒤로·이전·다음 키라 쓸 수 없습니다.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if model.document.usesGrid(grid) && !arranged.auto.isEmpty {
+                    Text("흐린 키 \(arranged.auto.count)개는 아직 자리가 고정되지 않았습니다(\(ShortcutPlacement.maxPages)쪽을 넘거나 위치가 잘못된 키 포함).")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 if arranged.misplaced > 0 {
                     Label("위치를 쓸 수 없는 항목 \(arranged.misplaced)개가 자동 배치로 표시됩니다. 저장하려면 고치세요.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }.padding(16)
         }
         .confirmationDialog("\(page)쪽을 삭제할까요?", isPresented: $confirmDelete) {
-            Button("삭제", role: .destructive) { deletePage(page, pages: pages, grid: grid) }
+            Button("삭제", role: .destructive) { deletePage(page, pages: pages, computed: computed, grid: grid) }
             Button("취소", role: .cancel) {}
         } message: { Text("이 쪽에 놓은 키는 자동 배치로 돌아가고, 뒤쪽은 한 쪽씩 앞으로 당겨집니다.") }
     }
@@ -100,10 +106,11 @@ struct ShortcutsGridView: View {
         model.document.items[index].setPlace(nil, on: grid)
     }
 
-    private func deletePage(_ page: Int, pages: Int, grid: DeviceGrid) {
-        model.document.deletePage(page, on: grid)
-        if model.extraPages[grid.model, default: 0] > 0 { model.extraPages[grid.model, default: 0] -= 1 }
-        model.page = max(1, page - 1)
+    private func deletePage(_ page: Int, pages: Int, computed: Int, grid: DeviceGrid) {
+        if page <= computed { model.document.deletePage(page, on: grid) }
+        // One tab goes away, never two.
+        model.openedPages[grid.model] = pages - 1
+        model.page = max(1, min(page, pages - 1))
     }
 
     static func payload(_ key: GridKey) -> String {

@@ -156,13 +156,14 @@ func isJSONBool(_ value: Any) -> Bool {
 
 enum ShortcutsValidation {
     /// Problems with one item, in Korean, empty when the backend would accept it.
-    static func problems(_ raw: Any) -> [String] {
+    /// `place: false` leaves out place problems: the backend still shows such an item (auto-placed).
+    static func problems(_ raw: Any, place checkPlace: Bool = true) -> [String] {
         guard let item = raw as? [String: Any] else { return ["객체가 아닌 항목입니다."] }
         var result: [String] = []
         if let problem = textProblem(item["label"], name: "이름", max: ShortcutsLimits.maxLabel) { result.append(problem) }
         if item["caption"] != nil, let problem = textProblem(item["caption"], name: "설명", max: ShortcutsLimits.maxCaption, required: false) { result.append(problem) }
         if item["icon"] != nil, let problem = iconProblem(item["icon"]) { result.append(problem) }
-        if let place = item["place"] {
+        if checkPlace, let place = item["place"] {
             if let models = place as? [String: Any] {
                 for grid in DeviceGrid.all where models[grid.model] != nil && ShortcutPlacement.place(item, on: grid) == nil {
                     result.append("\(grid.name) 위치가 올바르지 않습니다(잠긴 칸이거나 범위 밖).")
@@ -552,7 +553,15 @@ extension ShortcutsDocument {
     ]
 
     /// Items the device shows: known type and valid (the backend skips the rest).
-    var shownItems: [ShortcutEntry] { items.filter { $0.isEditable && ShortcutsValidation.problems($0.raw).isEmpty } }
+    /// A bad place does not hide an item (it is auto-placed and counted as misplaced). An item marked
+    /// `builtin: true` is a placed built-in key and follows the built-in switch, as in the backend.
+    var shownItems: [ShortcutEntry] {
+        items.filter { entry in
+            guard entry.isEditable, ShortcutsValidation.problems(entry.raw, place: false).isEmpty else { return false }
+            let pinnedBuiltin = entry.fields?["builtin"].map { isJSONBool($0) && $0 as? Bool == true } ?? false
+            return builtins || !pinnedBuiltin
+        }
+    }
 
     /// Built-in keys the device adds: switched on and not replaced by a file `system` item.
     var shownBuiltins: [String] {
@@ -579,7 +588,8 @@ extension ShortcutsDocument {
         let arranged = arrangement(on: grid)
         var created: [String: UUID] = [:]
         for (position, key) in arranged.order.enumerated() {
-            guard let key, arranged.auto.contains(key) else { continue }
+            // Cells beyond the last page cannot be written; those keys stay automatic.
+            guard let key, arranged.auto.contains(key), position < ShortcutPlacement.maxPages * grid.cap else { continue }
             let place = grid.place(at: position)
             switch key {
             case .item(let id):
@@ -587,7 +597,7 @@ extension ShortcutsDocument {
             case .builtin(let system):
                 guard let builtin = Self.builtinKeys.first(where: { $0.system == system }) else { continue }
                 var entry = ShortcutEntry(type: "system")
-                entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system)
+                entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system); entry.set("builtin", true)
                 entry.setPlace(place, on: grid)
                 items.append(entry)
                 created[system] = entry.id
@@ -598,7 +608,8 @@ extension ShortcutsDocument {
 
     /// The first cell no placed key holds, page by page.
     func firstFreePlace(on grid: DeviceGrid) -> GridPlace? {
-        let taken = Set(shownItems.compactMap { $0.place(on: grid).flatMap(grid.position(of:)) })
+        // Every item that holds a cell counts, even one still being filled in (blank label).
+        let taken = Set(items.compactMap { $0.isEditable ? $0.place(on: grid).flatMap(grid.position(of:)) : nil })
         return (0..<(ShortcutPlacement.maxPages * grid.cap)).first { !taken.contains($0) }.map(grid.place(at:))
     }
 
@@ -606,13 +617,16 @@ extension ShortcutsDocument {
     /// already there swaps into the source's old cell (or the first free one).
     mutating func move(_ key: GridKey, to position: Int, on grid: DeviceGrid) {
         var key = key
-        if !usesGrid(grid), case .builtin(let system) = key, let id = pinAll(on: grid)[system] { key = .item(id) }
-        else if !usesGrid(grid) { pinAll(on: grid) }
+        // Any automatic key in view is pinned first, so a drop never lands on a key that then moves away.
+        if !arrangement(on: grid).auto.isEmpty {
+            let created = pinAll(on: grid)
+            if case .builtin(let system) = key, let id = created[system] { key = .item(id) }
+        }
         if case .builtin(let system) = key {
             // A built-in shown after the grid was pinned (e.g. switched back on).
             guard let builtin = Self.builtinKeys.first(where: { $0.system == system }) else { return }
             var entry = ShortcutEntry(type: "system")
-            entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system)
+            entry.set("label", builtin.label); entry.set("caption", builtin.caption); entry.set("system", system); entry.set("builtin", true)
             items.append(entry)
             key = .item(entry.id)
         }

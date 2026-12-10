@@ -69,7 +69,8 @@ private let systemNames: [String: String] = ["volume-up": "볼륨 올리기", "v
     /// Device shown in the placement grid, its open page, and pages added but still empty.
     @Published var gridModel = DeviceGrid.xl.model
     @Published var page = 1
-    @Published var extraPages: [String: Int] = [:]
+    /// Pages shown as tabs per device even when empty (added with +); never saved.
+    @Published var openedPages: [String: Int] = [:]
 
     func add(_ entry: ShortcutEntry) {
         var entry = entry
@@ -171,7 +172,8 @@ struct ShortcutsSettingsView: View {
                         ShortcutRow(entry: entry).tag(entry.id)
                     }
                 }
-                .onMove { model.document.items.move(fromOffsets: $0, toOffset: $1) }
+                // In the grid view rows are dragged onto cells instead; reordering happens on the grid.
+                .onMove(perform: showGrid ? nil : { model.document.items.move(fromOffsets: $0, toOffset: $1) })
                 .onDelete { model.document.items.remove(atOffsets: $0) }
             }
             .overlay {
