@@ -47,6 +47,8 @@ python3 -c "import PIL; print(PIL.__version__)"
 
 `기능` → `바로가기`는 한 번에 하고 싶은 일을 키로 모아 둔 화면입니다. 파일 없이도 `볼륨 +`, `볼륨 −`, `음소거`, `화면끄기`, `보호기` 키가 나옵니다. 앱 열기, 링크 열기, 문구 붙여넣기, 명령 실행은 직접 쓴 설정 파일에서만 읽습니다. 에이전트나 네트워크에서 온 값으로 만들지 않고, 키를 눌렀을 때만 실행합니다. 키 아이콘은 [아이콘](#아이콘47)에 있습니다(사이트 아이콘은 네트워크 요청을 보냅니다).
 
+`볼륨 +`·`볼륨 −`는 [Feelharmonic](https://github.com/lifefeel/feelharmonic)으로 듣는 중이면 Feelharmonic의 앱 볼륨을 한 칸 바꿉니다(#54). 맥 키보드 볼륨 키가 앱 볼륨을 바꾸는 조건과 같습니다. Feelharmonic이 꺼져 있거나 볼륨을 맡고 있지 않으면 지금처럼 시스템 볼륨을 6씩 바꿉니다. `음소거`는 언제나 시스템 음소거입니다. 키보드 볼륨 키 신호를 흉내 내는 방법은 macOS가 합성 신호를 버려서 쓰지 않고, Feelharmonic에 분산 알림으로 직접 요청합니다.
+
 ```sh
 mkdir -p "$HOME/.config/streamdock-ai"
 cp examples/shortcuts.example.json "$HOME/.config/streamdock-ai/shortcuts.json"

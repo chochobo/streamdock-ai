@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 
 // Runs shortcut items (#33) and system controls. Callers decide *when* to run
@@ -26,6 +27,36 @@ function pbcopy(value) {
   });
 }
 
+// Feelharmonic (a music player) takes the Mac volume keys while it plays, but
+// synthesized volume-key events never reach it (macOS drops them), so the
+// volume keys ask it directly over a distributed notification first
+// (lifefeel/feelharmonic#230). It answers whether it applied one step; any
+// other outcome (not running, declined, no answer in time) falls back to the
+// system volume. The script takes no user data: only 'up'/'down' and a UUID.
+const FEELHARMONIC_TIMEOUT_MS = 2_000;
+export const FEELHARMONIC_SCRIPT = `ObjC.import('AppKit');
+function run(argv) {
+  const step = argv[0], id = argv[1];
+  if ($.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.lifefeel.feelharmonic').count === 0) return 'absent';
+  let answer = 'none';
+  ObjC.registerSubclass({ name: 'StreamDockVolumeReply', methods: { 'reply:': { types: ['void', ['id']], implementation: function (note) {
+    const info = note.userInfo;
+    if (!info || info.isNil() || ObjC.unwrap(info.objectForKey('id')) !== id) return;
+    answer = ObjC.unwrap(info.objectForKey('handled')) === true ? 'handled' : 'declined';
+  } } } });
+  const center = $.NSDistributedNotificationCenter.defaultCenter;
+  // The center does not retain observers: keep this one referenced until the wait ends.
+  const observer = $.StreamDockVolumeReply.alloc.init;
+  center.addObserverSelectorNameObject(observer, 'reply:', 'com.lifefeel.feelharmonic.volume-step.reply', $());
+  // deliverImmediately: Feelharmonic is usually in the background, where delivery is otherwise held back.
+  // sentAt: Feelharmonic drops requests older than 400 ms, so a late one never applies after this gives up.
+  center.postNotificationNameObjectUserInfoDeliverImmediately('com.lifefeel.feelharmonic.volume-step', $(), $({ step, id, sentAt: Date.now() }), true);
+  const deadline = Date.now() + 500;
+  while (answer === 'none' && Date.now() < deadline) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
+  center.removeObserver(observer);
+  return answer;
+}`;
+
 const ok = (code, message, extra = {}) => ({ ok: true, code, message, ...extra });
 const fail = (code, message) => ({ ok: false, code, message });
 const clamp = value => Math.max(0, Math.min(100, value));
@@ -39,9 +70,35 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
     return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
   }
 
-  /** Changes the output volume by `delta` points (clamped to 0..100). */
-  async function adjustVolume(delta) {
+  /** True when Feelharmonic applied one volume step itself. Never throws. */
+  async function feelharmonicStep(up) {
+    try {
+      const { stdout } = await run(OSASCRIPT, ['-l', 'JavaScript', '-e', FEELHARMONIC_SCRIPT, up ? 'up' : 'down', randomUUID()], { timeout: FEELHARMONIC_TIMEOUT_MS });
+      return String(stdout).trim() === 'handled';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * One volume step: Feelharmonic's own volume while it holds the volume keys
+   * (one of its steps, whatever `delta` is), otherwise the output volume by
+   * `delta` points (clamped to 0..100).
+   */
+  // Steps run one at a time: each reads then sets the volume, and fast
+  // presses (or rocker clicks) would otherwise lose steps.
+  let volumeQueue = Promise.resolve();
+  function adjustVolume(delta) {
+    const next = volumeQueue.then(() => stepVolume(delta));
+    volumeQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function stepVolume(delta) {
     if (platform !== 'darwin') return fail('unsupported_platform', '현재 macOS에서만 쓸 수 있습니다.');
+    if (delta !== 0 && await feelharmonicStep(delta > 0)) {
+      return ok('volume', delta > 0 ? 'Feelharmonic 볼륨 올림' : 'Feelharmonic 볼륨 내림', { target: 'feelharmonic' });
+    }
     try {
       const current = await currentVolume();
       if (current === null) return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
