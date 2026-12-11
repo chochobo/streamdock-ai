@@ -75,7 +75,6 @@ export function createVolumeHelper(path, { spawnProcess = spawn, timeoutMs = VOL
         // Answers come in order: after a lost one the rest would be misread, so start over.
         if (child === helper) stop(new Error('volume helper timed out'));
       }, timeoutMs);
-      entry.timer.unref?.();
       waiting.push(entry);
       helper.stdin.write(`${command}\n`);
     });
