@@ -42,7 +42,7 @@ npm test
 
 ## 오른쪽 로커 볼륨 (#34)
 
-`~/.config/streamdock-ai/settings.json`에 `"rockers": { "right": "volume" }`을 넣고(기본값은 `"brightness"`) 앱을 다시 시작합니다. 실물 XL에서 확인할 것(확인 전):
+`~/.config/streamdock-ai/settings.json`에 `"rockers": { "right": "volume" }`을 넣고(기본값은 `"brightness"`) 앱을 다시 시작합니다. 실물 XL에서 확인할 것— 2026-12-11 사용자가 실물 XL(`5548:1028`, 이 묶음을 main 위로 다시 쌓은 #42 빌드)에서 확인했다고 알려 왔습니다. 항목별 결과는 따로 받지 않았습니다:
 
 1. 오른쪽 로커 위를 한 번 움직일 때마다 Mac 출력 볼륨이 6씩 올라간다. 아래는 6씩 내려간다(0과 100에서 멈춤)
 2. 오른쪽 로커 누르기가 음소거를 전환한다
