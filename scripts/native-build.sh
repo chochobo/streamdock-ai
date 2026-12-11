@@ -138,6 +138,11 @@ if [[ -f "$workspace/native/HID/Package.swift" ]]; then
   cp "$hid_bin_dir/streamdock-hid" "$resources/runtime/streamdock-hid"
   /usr/bin/codesign --force --timestamp=none --sign "$signing_identity" "$resources/runtime/streamdock-hid" >/dev/null
 fi
+# CoreAudio volume tool (#56): volume and mute without osascript.
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" \
+  "$workspace/native/Volume/VolumeStep.swift" "$workspace/native/Volume/main.swift" \
+  -o "$resources/runtime/streamdock-volume" -framework CoreAudio -framework AudioToolbox
+/usr/bin/codesign --force --timestamp=none --sign "$signing_identity" "$resources/runtime/streamdock-volume" >/dev/null
 /usr/bin/codesign --force --deep --timestamp=none --sign "$signing_identity" "$app" >/dev/null
 /usr/bin/codesign --verify --deep --strict "$app"
 requirement="$(/usr/bin/codesign --display --requirements - "$app" 2>&1)"

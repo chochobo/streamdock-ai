@@ -4,6 +4,8 @@
 
 네이티브 앱의 기본 장치 드라이버는 Swift HID 브리지입니다. 2026년 11월 10일 실제 293S에서 화면, 물리 버튼과 USB 분리 후 재연결을 사용자가 확인했습니다. 이전 `node-hid` 경로가 필요하면 실행 중인 앱을 종료한 뒤 `open build/native/StreamDockAI.app --args --node-hid`로 실행하세요. 두 드라이버가 동시에 장치를 열지 않습니다.
 
+시스템 볼륨과 음소거는 앱 안의 `runtime/streamdock-volume`이 CoreAudio로 바꿉니다(#56). 백엔드가 시작할 때 `serve` 모드로 한 번 띄워 두고 한 줄에 명령 하나를 보냅니다. 도구가 없거나 응답하지 않으면 그 한 번은 osascript로 처리합니다.
+
 ## 빌드
 
 이 Mac에서 Xcode의 Swift 컴파일러, Node 22 이상, Python 3와 Pillow가 필요합니다. 프로젝트의 `node_modules`에 현재 Mac에서 동작하는 `node-hid`와 `sharp`가 있어야 합니다. 네트워크 설치는 실행하지 않습니다.

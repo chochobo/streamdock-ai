@@ -40,6 +40,7 @@ import { readMarketConfig } from './market-config.mjs';
 import { readShortcutsConfig } from './shortcuts-config.mjs';
 import { createShortcutIcons } from './shortcut-icons.mjs';
 import { createSystemActions } from './system-actions.mjs';
+import { createVolumeHelper } from './volume-helper.mjs';
 import { createParcelsProvider } from './parcels.mjs';
 import { createParcelImport } from './parcel-import.mjs';
 
@@ -85,7 +86,13 @@ const withIconImages = keys => keys.map(key => {
   const href = key?.icon ? shortcutIcons?.image(key.icon) : null;
   return href ? { ...key, iconHref: href } : key;
 });
-const systemActions = createSystemActions({ run: runExternal });
+// The bundled CoreAudio volume tool (#56), passed by the app like the HID
+// bridge. Without it (backend run outside the app) volume uses osascript.
+const volumeHelperPath = mode === 'hardware' ? process.env.STREAMDOCK_VOLUME_PATH : undefined;
+const volumeHelper = volumeHelperPath ? createVolumeHelper(volumeHelperPath) : null;
+// Started now so the first key does not pay the audio system connection.
+try { volumeHelper?.start(); } catch {}
+const systemActions = createSystemActions({ run: runExternal, volumeHelper });
 let marketProvider = createMarketProvider(marketConfig);
 const parcelsProvider = createParcelsProvider();
 const parcelImporter = createParcelImport();
@@ -1583,6 +1590,8 @@ async function shutdown() {
   await pomodoro.stop();
   await Promise.allSettled([games.close(), scenes.close()]);
   sound.close();
+  // Its stdin and stdout pipes would otherwise keep this process alive.
+  volumeHelper?.stop();
   await device.stop();
 }
 process.on('SIGINT', shutdown);
