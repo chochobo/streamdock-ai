@@ -11,7 +11,7 @@ function harness({ volume = 50, fail = null, copyFail = false, feelharmonic = 'a
     if (args[0] === '-l') return { stdout: `${feelharmonic}\n`, stderr: '' };
     if (args[1] === SYSTEM_VOLUME_SCRIPT) {
       if (volume === null) return { stdout: 'missing value\n', stderr: '' };
-      volume = Math.max(0, Math.min(100, volume + Number(args[2])));
+      volume = Math.max(0, Math.min(100, volume + Number(args[3])));
       return { stdout: `${volume}\n`, stderr: '' };
     }
     return { stdout: '', stderr: '' };
@@ -46,7 +46,7 @@ test('volume steps by 6 within 0..100 in one osascript run and reports the new l
   assert.equal(result.ok, true);
   assert.equal(result.volume, 56);
   assert.match(result.message, /56/);
-  assert.deepEqual(volumeCall(calls).args, ['-e', SYSTEM_VOLUME_SCRIPT, '6']);
+  assert.deepEqual(volumeCall(calls).args, ['-e', SYSTEM_VOLUME_SCRIPT, '--', '6']);
   assert.equal(calls.length, 2, 'Feelharmonic is asked, then one volume run');
   assert.equal((await harness({ volume: 3 }).actions.execute({ type: 'system', system: 'volume-down' })).volume, 0);
   assert.equal((await harness({ volume: 98 }).actions.execute({ type: 'system', system: 'volume-up' })).volume, 100);
@@ -66,7 +66,8 @@ test('adjustVolume is reusable for the rocker with any step', async () => {
   const result = await actions.adjustVolume(-10);
   assert.equal(result.ok, true);
   assert.equal(result.volume, 30);
-  assert.equal(volumeCall(calls).args[2], '-10');
+  // A negative step must follow `--`, or osascript takes it for an option ("illegal option -- 1").
+  assert.deepEqual(volumeCall(calls).args.slice(2), ['--', '-10']);
 });
 
 test('volume asks Feelharmonic first with only the direction and a fresh id', async () => {
@@ -212,11 +213,19 @@ test('volume steps run one at a time so fast presses are not lost', async () => 
     if (args[0] === '-l') return { stdout: 'absent\n', stderr: '' };
     const read = volume;
     await new Promise(resolve => setTimeout(resolve, 2));
-    volume = Math.max(0, Math.min(100, read + Number(args[2])));
+    volume = Math.max(0, Math.min(100, read + Number(args[3])));
     return { stdout: `${volume}\n`, stderr: '' };
   };
   const actions = createSystemActions({ run, copy: async () => {}, platform: 'darwin' });
   const results = await Promise.all([actions.adjustVolume(6), actions.adjustVolume(6), actions.adjustVolume(-6), actions.adjustVolume(6)]);
   assert.deepEqual(results.map(r => r.volume), [56, 62, 56, 62]);
   assert.equal(overlap, false);
+});
+
+test('real osascript accepts a negative step after -- (macOS only, the volume does not change)', { skip: process.platform !== 'darwin' }, async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  // -0 starts with a dash like a real downward step but leaves the volume as it is.
+  const { stdout } = await promisify(execFile)('/usr/bin/osascript', ['-e', SYSTEM_VOLUME_SCRIPT, '--', '-0'], { timeout: 10_000 });
+  assert.match(stdout.trim(), /^(\d{1,3}|missing value)$/);
 });

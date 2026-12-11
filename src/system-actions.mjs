@@ -79,7 +79,8 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
   // run does both: prints the new level, or `missing value` for an output
   // without a software volume. `delta` arrives as an argument, never as code.
   async function stepSystemVolume(delta) {
-    const { stdout } = await run(OSASCRIPT, ['-e', SYSTEM_VOLUME_SCRIPT, String(delta)], { timeout: AUTOMATION_TIMEOUT_MS });
+    // `--`: without it osascript reads a negative step such as -6 as an option and fails.
+    const { stdout } = await run(OSASCRIPT, ['-e', SYSTEM_VOLUME_SCRIPT, '--', String(delta)], { timeout: AUTOMATION_TIMEOUT_MS });
     const value = Number.parseInt(String(stdout).trim(), 10);
     return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
   }
