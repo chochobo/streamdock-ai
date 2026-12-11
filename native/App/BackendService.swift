@@ -59,6 +59,12 @@ final class BackendService: ObservableObject {
                 // --node-hid restores the previous driver for troubleshooting.
                 // Never accept an arbitrary helper path inherited from the shell.
                 environment.removeValue(forKey: "STREAMDOCK_SWIFT_HID_PATH")
+                environment.removeValue(forKey: "STREAMDOCK_VOLUME_PATH")
+                // CoreAudio volume tool (#56). Optional: without it the backend uses osascript.
+                let volumeTool = paths.node.deletingLastPathComponent().appendingPathComponent("streamdock-volume")
+                if FileManager.default.isExecutableFile(atPath: volumeTool.path) {
+                    environment["STREAMDOCK_VOLUME_PATH"] = volumeTool.path
+                }
                 if !CommandLine.arguments.contains("--node-hid") {
                     let bridge = paths.node.deletingLastPathComponent().appendingPathComponent("streamdock-hid")
                     guard FileManager.default.isExecutableFile(atPath: bridge.path) else { throw BackendError.missingRuntime }

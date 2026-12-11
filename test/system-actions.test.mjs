@@ -229,3 +229,60 @@ test('real osascript accepts a negative step after -- (macOS only, the volume do
   const { stdout } = await promisify(execFile)('/usr/bin/osascript', ['-e', SYSTEM_VOLUME_SCRIPT, '--', '-0'], { timeout: 10_000 });
   assert.match(stdout.trim(), /^(\d{1,3}|missing value)$/);
 });
+
+// The CoreAudio helper (#56): a fake that answers each command from a table.
+function withHelper(answers, options = {}) {
+  const sent = [];
+  const volumeHelper = {
+    async send(command) {
+      sent.push(command);
+      const answer = answers[command];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  };
+  const base = harness(options);
+  const actions = createSystemActions({
+    run: async (file, args, opts) => { base.calls.push({ file, args, options: opts }); return (options.feelharmonic === 'handled' && args[0] === '-l') ? { stdout: 'handled\n', stderr: '' } : (args[0] === '-l' ? { stdout: 'absent\n', stderr: '' } : { stdout: '50\n', stderr: '' }); },
+    copy: async () => {},
+    platform: 'darwin',
+    volumeHelper,
+  });
+  return { actions, sent, calls: base.calls };
+}
+
+test('with the CoreAudio helper the volume and mute skip osascript', async () => {
+  const { actions, sent, calls } = withHelper({ 'step 6': '56', 'step -6': '44', mute: 'muted' });
+  assert.deepEqual(await actions.execute({ type: 'system', system: 'volume-up' }), { ok: true, code: 'volume', message: '볼륨 56%', volume: 56 });
+  assert.equal((await actions.adjustVolume(-6)).volume, 44);
+  assert.deepEqual(await actions.execute({ type: 'system', system: 'mute' }), { ok: true, code: 'mute', message: '음소거를 켰습니다.', muted: true });
+  assert.deepEqual(sent, ['step 6', 'step -6', 'mute']);
+  assert.ok(calls.every(call => call.args[0] === '-l'), 'only the Feelharmonic question runs osascript');
+  const off = withHelper({ mute: 'unmuted' });
+  assert.equal((await off.actions.toggleMute()).message, '음소거를 껐습니다.');
+});
+
+test('Feelharmonic still comes first: a handled step never reaches the helper', async () => {
+  const { actions, sent } = withHelper({ 'step 6': '56' }, { feelharmonic: 'handled' });
+  assert.equal((await actions.adjustVolume(6)).target, 'feelharmonic');
+  assert.deepEqual(sent, []);
+});
+
+test('an output without volume or mute is reported from the helper', async () => {
+  const { actions, calls } = withHelper({ 'step 6': 'missing value', mute: 'missing value' });
+  assert.equal((await actions.adjustVolume(6)).code, 'volume_unavailable');
+  assert.equal((await actions.toggleMute()).code, 'mute_unavailable');
+  assert.ok(calls.every(call => call.args[0] === '-l'), 'osascript is not asked again');
+});
+
+test('a failing helper falls back to osascript for that press', async () => {
+  for (const answer of [new Error('timed out'), 'error', 'invalid', '101', 'garbage', undefined]) {
+    const { actions, calls } = withHelper({ 'step 6': answer, mute: answer });
+    const step = await actions.adjustVolume(6);
+    assert.equal(step.volume, 50, String(answer));
+    assert.ok(calls.some(call => call.args[1] === SYSTEM_VOLUME_SCRIPT), String(answer));
+    const mute = await actions.toggleMute();
+    assert.equal(mute.ok, true, String(answer));
+    assert.ok(calls.some(call => /set volume output muted/.test(String(call.args.at(-1)))), String(answer));
+  }
+});

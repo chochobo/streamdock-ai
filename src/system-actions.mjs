@@ -72,7 +72,7 @@ end run`;
 const ok = (code, message, extra = {}) => ({ ok: true, code, message, ...extra });
 const fail = (code, message) => ({ ok: false, code, message });
 
-export function createSystemActions({ run = execFileAsync, copy = pbcopy, platform = process.platform } = {}) {
+export function createSystemActions({ run = execFileAsync, copy = pbcopy, platform = process.platform, volumeHelper = null } = {}) {
   const osascript = (script, timeout = AUTOMATION_TIMEOUT_MS) => run(OSASCRIPT, ['-e', script], { timeout });
 
   // Reading and setting the volume each cost ~0.3 s in osascript, so one
@@ -83,6 +83,21 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
     const { stdout } = await run(OSASCRIPT, ['-e', SYSTEM_VOLUME_SCRIPT, '--', String(delta)], { timeout: AUTOMATION_TIMEOUT_MS });
     const value = Number.parseInt(String(stdout).trim(), 10);
     return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
+  }
+
+  /**
+   * The bundled CoreAudio helper's answer line (#56), or null when there is
+   * no helper (backend run outside the app) or it failed: the caller then uses
+   * osascript. "error" and "invalid" count as failures too.
+   */
+  async function helperAnswer(command) {
+    if (!volumeHelper) return null;
+    try {
+      const answer = await volumeHelper.send(command);
+      return answer === 'error' || answer === 'invalid' ? null : answer;
+    } catch {
+      return null;
+    }
   }
 
   /** True when Feelharmonic applied one volume step itself. Never throws. */
@@ -114,6 +129,12 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
     if (delta !== 0 && await feelharmonicStep(delta > 0)) {
       return ok('volume', delta > 0 ? 'Feelharmonic 볼륨 올림' : 'Feelharmonic 볼륨 내림', { target: 'feelharmonic' });
     }
+    const viaHelper = await helperAnswer(`step ${delta}`);
+    if (viaHelper !== null) {
+      if (viaHelper === 'missing value') return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
+      const level = Number.parseInt(viaHelper, 10);
+      if (/^\d{1,3}$/.test(viaHelper) && level <= 100) return ok('volume', `볼륨 ${level}%`, { volume: level });
+    }
     try {
       const next = await stepSystemVolume(delta);
       if (next === null) return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
@@ -125,6 +146,10 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
 
   async function toggleMute() {
     if (platform !== 'darwin') return fail('unsupported_platform', '현재 macOS에서만 쓸 수 있습니다.');
+    const viaHelper = await helperAnswer('mute');
+    if (viaHelper === 'muted') return ok('mute', '음소거를 켰습니다.', { muted: true });
+    if (viaHelper === 'unmuted') return ok('mute', '음소거를 껐습니다.', { muted: false });
+    if (viaHelper === 'missing value') return fail('mute_unavailable', '이 출력 장치는 음소거할 수 없습니다.');
     try {
       await osascript('set volume output muted (not (output muted of (get volume settings)))');
       return ok('mute', '음소거를 전환했습니다.');
