@@ -19,6 +19,8 @@ function fakeSpawner() {
     child.stdin.on('data', chunk => child.lines.push(...String(chunk).split('\n').filter(Boolean)));
     child.answer = text => child.stdout.write(text);
     spawned.push({ path, args, options, child });
+    // Like a real child: 'spawn' fires once the process is running (tests can emit 'error' first instead).
+    if (!options?.noSpawn) setImmediate(() => { if (!child.failed) child.emit('spawn'); });
     return child;
   };
   return { spawned, spawnProcess };
@@ -69,8 +71,10 @@ test('a spawn error rejects instead of throwing', async () => {
   const { spawned, spawnProcess } = fakeSpawner();
   const helper = createVolumeHelper('/missing', { spawnProcess });
   const pending = helper.send('mute');
+  spawned[0].child.failed = true;
   spawned[0].child.emit('error', new Error('ENOENT'));
-  await assert.rejects(pending, /failed/);
+  // The process never ran, so the command surely did not apply: osascript may do it instead.
+  await assert.rejects(pending, error => /failed/.test(error.message) && error.mayHaveApplied === false);
 });
 
 test('a slow answer times out, kills the process and fails everything queued behind it', async () => {
@@ -78,7 +82,8 @@ test('a slow answer times out, kills the process and fails everything queued beh
   const helper = createVolumeHelper('/v', { spawnProcess, timeoutMs: 20 });
   const first = helper.send('step 6');
   const second = helper.send('step 6');
-  await assert.rejects(first, /timed out/);
+  // The process was running: the command may have applied, so it must not be repeated elsewhere.
+  await assert.rejects(first, error => /timed out/.test(error.message) && error.mayHaveApplied === true);
   await assert.rejects(second, /timed out/);
   assert.equal(spawned[0].child.killed, true);
   // A late answer from the killed process is ignored; a new process serves the next command.
@@ -88,4 +93,15 @@ test('a slow answer times out, kills the process and fails everything queued beh
   await tick();
   spawned[1].child.answer('62\n');
   assert.equal(await next, '62');
+});
+
+test('stop ends the process and its pipes so the backend can exit', async () => {
+  const { spawned, spawnProcess } = fakeSpawner();
+  const helper = createVolumeHelper('/v', { spawnProcess });
+  helper.start();
+  await tick();
+  helper.stop();
+  assert.equal(spawned[0].child.killed, true);
+  assert.equal(spawned[0].child.stdin.destroyed, true);
+  helper.stop();
 });

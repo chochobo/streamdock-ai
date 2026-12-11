@@ -1590,6 +1590,8 @@ async function shutdown() {
   await pomodoro.stop();
   await Promise.allSettled([games.close(), scenes.close()]);
   sound.close();
+  // Its stdin and stdout pipes would otherwise keep this process alive.
+  volumeHelper?.stop();
   await device.stop();
 }
 process.on('SIGINT', shutdown);

@@ -4,16 +4,21 @@ import { spawn } from 'node:child_process';
 // volume and mute in a few milliseconds instead of ~0.3 s per osascript run.
 // One command per line, one answer per line, in order. The process is started
 // once (and again after it dies); a command that fails or takes longer than
-// `timeoutMs` rejects, and the caller falls back to osascript for that press.
+// `timeoutMs` rejects. A rejection carries `mayHaveApplied`: true once the
+// process had started, since the command may still have taken effect; the
+// caller must not repeat it with osascript then (a volume step would apply
+// twice, a mute toggle would cancel out).
 
 export const VOLUME_HELPER_TIMEOUT_MS = 1_000;
 
 export function createVolumeHelper(path, { spawnProcess = spawn, timeoutMs = VOLUME_HELPER_TIMEOUT_MS } = {}) {
   let child = null;
+  let running = false;
   let buffer = '';
   const waiting = [];
 
   function failAll(error) {
+    error.mayHaveApplied = running;
     while (waiting.length > 0) {
       const entry = waiting.shift();
       clearTimeout(entry.timer);
@@ -26,6 +31,7 @@ export function createVolumeHelper(path, { spawnProcess = spawn, timeoutMs = VOL
     child = null;
     buffer = '';
     failAll(error);
+    running = false;
     if (current) {
       current.stdin?.destroy();
       current.kill();
@@ -36,6 +42,7 @@ export function createVolumeHelper(path, { spawnProcess = spawn, timeoutMs = VOL
     if (child) return child;
     const started = spawnProcess(path, ['serve'], { stdio: ['pipe', 'pipe', 'ignore'] });
     child = started;
+    started.on('spawn', () => { if (child === started) running = true; });
     started.on('error', () => { if (child === started) stop(new Error('volume helper failed')); });
     started.on('exit', () => { if (child === started) stop(new Error('volume helper exited')); });
     started.stdin.on('error', () => { if (child === started) stop(new Error('volume helper input closed')); });
@@ -53,7 +60,7 @@ export function createVolumeHelper(path, { spawnProcess = spawn, timeoutMs = VOL
         entry.resolve(line);
       }
     });
-    // A server shutting down must not wait for the helper; closing stdin ends it.
+    // Not counted as work that keeps the backend alive; `stop()` on shutdown ends it.
     started.unref?.();
     return started;
   }

@@ -86,17 +86,19 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
   }
 
   /**
-   * The bundled CoreAudio helper's answer line (#56), or null when there is
-   * no helper (backend run outside the app) or it failed: the caller then uses
-   * osascript. "error" and "invalid" count as failures too.
+   * The bundled CoreAudio helper's answer line (#56); null when there is no
+   * helper (backend run outside the app) or it never ran the command: the
+   * caller then uses osascript. "error" and "invalid" count as not run (the
+   * tool changes nothing in those cases). 'unknown' when the command may have
+   * applied without an answer: repeating it would step twice or undo a mute.
    */
   async function helperAnswer(command) {
     if (!volumeHelper) return null;
     try {
       const answer = await volumeHelper.send(command);
       return answer === 'error' || answer === 'invalid' ? null : answer;
-    } catch {
-      return null;
+    } catch (error) {
+      return error?.mayHaveApplied === true ? 'unknown' : null;
     }
   }
 
@@ -130,6 +132,7 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
       return ok('volume', delta > 0 ? 'Feelharmonic 볼륨 올림' : 'Feelharmonic 볼륨 내림', { target: 'feelharmonic' });
     }
     const viaHelper = await helperAnswer(`step ${delta}`);
+    if (viaHelper === 'unknown') return fail('volume_failed', '볼륨을 바꾸지 못했습니다.');
     if (viaHelper !== null) {
       if (viaHelper === 'missing value') return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
       const level = Number.parseInt(viaHelper, 10);
@@ -149,7 +152,8 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
     const viaHelper = await helperAnswer('mute');
     if (viaHelper === 'muted') return ok('mute', '음소거를 켰습니다.', { muted: true });
     if (viaHelper === 'unmuted') return ok('mute', '음소거를 껐습니다.', { muted: false });
-    if (viaHelper === 'missing value') return fail('mute_unavailable', '이 출력 장치는 음소거할 수 없습니다.');
+    if (viaHelper === 'unknown') return fail('mute_failed', '음소거를 바꾸지 못했습니다.');
+    // 'missing value': the tool only looks at the device-wide mute; osascript may still manage a per-channel one.
     try {
       await osascript('set volume output muted (not (output muted of (get volume settings)))');
       return ok('mute', '음소거를 전환했습니다.');
