@@ -1,0 +1,906 @@
+{
+ "_comment": "Shared by test/shortcut-placement.test.mjs and native/Tests/ShortcutsConfigTests.swift (#51). `expected` lists the key label at each global position (page_index * content_cells + content_slot); null is an empty cell. `locked` are key indices (row-major from the top-left) that never hold a shortcut.",
+ "models": {
+  "xl": {
+   "cols": 8,
+   "rows": 4,
+   "locked": [
+    7,
+    15,
+    23,
+    29,
+    30,
+    31
+   ]
+  },
+  "293sv3": {
+   "cols": 5,
+   "rows": 3,
+   "locked": [
+    12,
+    13,
+    14
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "no places fills in order",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes"
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    },
+    {
+     "label": "C",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    "A",
+    "B",
+    "C"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "auto items go after the last placed cell",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes"
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 3
+      }
+     }
+    },
+    {
+     "label": "C",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    "B",
+    "A",
+    "C"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "empty cells before a placed key stay empty",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 2,
+       "col": 1
+      }
+     }
+    }
+   ],
+   "expected": [
+    "A",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "B"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "second row skips the locked summary column on XL",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 2,
+       "col": 2
+      }
+     }
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "A"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "page 2 first cell",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 2,
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "A",
+    "B"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "bottom row content cells on XL",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 4,
+       "col": 5
+      }
+     }
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "A"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "locked summary cell is misplaced",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 8
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    "A",
+    "B"
+   ],
+   "misplaced": 1
+  },
+  {
+   "name": "locked control cell is misplaced",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 4,
+       "col": 6
+      }
+     }
+    }
+   ],
+   "expected": [
+    "A"
+   ],
+   "misplaced": 1
+  },
+  {
+   "name": "same cell twice: the first in the file wins",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 2
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 2
+      }
+     }
+    }
+   ],
+   "expected": [
+    null,
+    "A",
+    "B"
+   ],
+   "misplaced": 1
+  },
+  {
+   "name": "out of range values",
+   "model": "xl",
+   "items": [
+    {
+     "label": "p0",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 0,
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "p21",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 21,
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "r5",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 5,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "c0",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 0
+      }
+     }
+    },
+    {
+     "label": "c9",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 9
+      }
+     }
+    },
+    {
+     "label": "frac",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1.5,
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "str",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": "1",
+       "row": 1,
+       "col": 1
+      }
+     }
+    },
+    {
+     "label": "missing",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1
+      }
+     }
+    },
+    {
+     "label": "arr",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": [
+       1,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "label": "nul",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": null
+     }
+    }
+   ],
+   "expected": [
+    "p0",
+    "p21",
+    "r5",
+    "c0",
+    "c9",
+    "frac",
+    "str",
+    "missing",
+    "arr",
+    "nul"
+   ],
+   "misplaced": 10
+  },
+  {
+   "name": "place that is not an object",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": [
+      1
+     ]
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes",
+     "place": "xl"
+    },
+    {
+     "label": "C",
+     "type": "app",
+     "app": "Notes",
+     "place": 0
+    }
+   ],
+   "expected": [
+    "A",
+    "B",
+    "C"
+   ],
+   "misplaced": 3
+  },
+  {
+   "name": "page 20 is the last allowed",
+   "model": "293sv3",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "293sv3": {
+       "page": 20,
+       "row": 1,
+       "col": 1
+      }
+     }
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "A"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "unknown model is ignored",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "293s": {
+       "page": 1,
+       "row": 1,
+       "col": 3
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    "A",
+    "B"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "another model's place does not count here",
+   "model": "293sv3",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 3
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    "A",
+    "B"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "293S last content cell",
+   "model": "293sv3",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "293sv3": {
+       "page": 1,
+       "row": 3,
+       "col": 2
+      }
+     }
+    },
+    {
+     "label": "B",
+     "type": "app",
+     "app": "Notes"
+    }
+   ],
+   "expected": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "A",
+    "B"
+   ],
+   "misplaced": 0
+  },
+  {
+   "name": "293S control cell is misplaced",
+   "model": "293sv3",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "293sv3": {
+       "page": 1,
+       "row": 3,
+       "col": 3
+      }
+     }
+    }
+   ],
+   "expected": [
+    "A"
+   ],
+   "misplaced": 1
+  },
+  {
+   "name": "unknown fields inside a place are fine",
+   "model": "xl",
+   "items": [
+    {
+     "label": "A",
+     "type": "app",
+     "app": "Notes",
+     "place": {
+      "xl": {
+       "page": 1,
+       "row": 1,
+       "col": 2,
+       "note": "x"
+      }
+     }
+    }
+   ],
+   "expected": [
+    null,
+    "A"
+   ],
+   "misplaced": 0
+  }
+ ]
+}

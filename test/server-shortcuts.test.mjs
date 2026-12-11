@@ -130,9 +130,10 @@ export function createSystemActions(){return {async execute(item){appendFileSync
   assert.equal((await ran()).length, before, 'a key whose item changed never runs');
 
   // The settings window writes the file and asks for a refresh: the page redraws without re-entering it (#48).
-  await writeConfig({ version: 1, builtins: false, items: [{ label: '메모', type: 'app', app: 'Notes' }] });
+  await writeConfig({ version: 1, builtins: false, items: [{ label: '메모', type: 'app', app: 'Notes', place: { xl: { page: 1, row: 2, col: 1 } } }] });
   const refreshed = await fetch(`${base}/api/refresh`, { method: 'POST', headers: { Origin: base } });
   assert.equal(refreshed.status, 200);
   state = await until(() => status(base), s => s.deck?.mode === 'shortcuts' && s.deck.keys.some(k => k.label === '메모'));
   assert.ok(!state.deck.keys.some(k => k.label === '음소거'), 'builtins: false takes effect on refresh');
+  assert.equal(state.deck.keys.find(k => k.label === '메모').index, 8, 'the key sits where the file placed it (#51)');
 });

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PROFILES } from './device-profiles.mjs';
 
 // User-written shortcut definitions (#33). The file is the only source: nothing
 // here is derived from agent, network or session data, and reading it never
@@ -91,13 +92,28 @@ function normalize(raw) {
 
 // User ids carry a content hash so a changed item can never reuse a displayed
 // id. Built-in ids are fixed names; the UI translates only those.
-const withId = (item, index) => ({ ...item, id: item.builtin ? `scb-${item.system}` : `sc-${index}-${hashOf(item)}` });
+// The place (#51) is left out of the hash: moving a key does not change what it runs.
+const withId = (item, index) => {
+  const { place, placeInvalid, ...content } = item;
+  return { ...item, id: item.builtin ? `scb-${item.system}` : `sc-${index}-${hashOf(content)}` };
+};
+
+// Keeps the per-model places for known models; their values are checked against the
+// device layout when the page is drawn (shortcut-placement.mjs). Unknown models are ignored.
+function placeOf(raw) {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { placeInvalid: true };
+  const known = Object.keys(PROFILES).filter(model => Object.hasOwn(raw, model));
+  return known.length ? { place: Object.fromEntries(known.map(model => [model, raw[model]])) } : {};
+}
 
 /** The keys offered even without a file (the file can switch them off). */
 export const SYSTEM_SHORTCUTS = Object.freeze(Object.entries(SYSTEM_ACTIONS).map(([system, { label, caption }]) => Object.freeze({ label, caption, type: 'system', system, builtin: true })));
 
 function assemble(userItems, builtins, status, skipped) {
-  const all = [...userItems, ...(builtins ? SYSTEM_SHORTCUTS : [])];
+  // A user `system` item replaces the built-in key with the same action (#51), so it can be placed.
+  const own = new Set(userItems.filter(item => item.type === 'system').map(item => item.system));
+  const all = [...userItems, ...(builtins ? SYSTEM_SHORTCUTS.filter(item => !own.has(item.system)) : [])];
   return { status, skipped, items: all.map((item, index) => withId(item, index)) };
 }
 
@@ -127,14 +143,17 @@ export async function readShortcutsConfig({ home = os.homedir(), file = path.joi
     const source = data.items ?? [];
     const valid = [];
     let skipped = 0;
+    const builtins = data.builtins !== false;
     for (const entry of source) {
+      // A built-in key the user placed (#51) is part of the built-ins: hidden while they are off.
+      if (!builtins && entry && typeof entry === 'object' && entry.builtin === true) continue;
       const item = valid.length < MAX_ITEMS ? normalize(entry) : null;
       if (!item) { skipped++; continue; }
       // A missing or unsafe picture only loses the picture, never the key.
       if (item.icon && !(await iconFileUsable(item.icon))) delete item.icon;
-      valid.push(item);
+      valid.push({ ...item, ...placeOf(entry.place) });
     }
-    return assemble(valid, data.builtins !== false, 'ok', skipped);
+    return assemble(valid, builtins, 'ok', skipped);
   } catch (error) {
     return assemble([], true, error?.code === 'ENOENT' ? 'unconfigured' : 'unavailable', 0);
   } finally { await handle?.close().catch(() => {}); }

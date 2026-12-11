@@ -1,4 +1,5 @@
 import { PROFILES, layoutFor } from './device-profiles.mjs';
+import { placeShortcuts } from './shortcut-placement.mjs';
 
 /**
  * Pure navigation for optional feature pages. Key positions come from a
@@ -132,8 +133,10 @@ export function createModeRouter() {
       byId.set(item.id, item);
     }
     if (!orders.has(mode)) orders.set(mode, []);
-    const order = orders.get(mode);
-    reconcile(order, [...byId.keys()]);
+    let order = orders.get(mode);
+    // Shortcuts go where the user put them (#51), empty cells included; other pages keep their order.
+    if (mode === 'shortcuts') order = placeShortcuts([...byId.values()], layout).order;
+    else reconcile(order, [...byId.keys()]);
     const capacity = pageContent.length;
     const pages = Math.max(1, Math.ceil(order.length / capacity));
     page = Math.min(page, pages - 1);
