@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSystemActions, FEELHARMONIC_SCRIPT } from '../src/system-actions.mjs';
+import { createSystemActions, FEELHARMONIC_SCRIPT, SYSTEM_VOLUME_SCRIPT } from '../src/system-actions.mjs';
 
 function harness({ volume = 50, fail = null, copyFail = false, feelharmonic = 'absent' } = {}) {
   const calls = [];
@@ -9,7 +9,11 @@ function harness({ volume = 50, fail = null, copyFail = false, feelharmonic = 'a
     calls.push({ file, args, options });
     if (typeof fail === 'function') { const error = fail(file, args); if (error) throw error; }
     if (args[0] === '-l') return { stdout: `${feelharmonic}\n`, stderr: '' };
-    if (file === '/usr/bin/osascript' && String(args[1]).startsWith('output volume of')) return { stdout: `${volume}\n`, stderr: '' };
+    if (args[1] === SYSTEM_VOLUME_SCRIPT) {
+      if (volume === null) return { stdout: 'missing value\n', stderr: '' };
+      volume = Math.max(0, Math.min(100, volume + Number(args[2])));
+      return { stdout: `${volume}\n`, stderr: '' };
+    }
     return { stdout: '', stderr: '' };
   };
   const copy = async value => { if (copyFail) throw new Error('no pbcopy'); copied.push(value); };
@@ -33,18 +37,28 @@ test('a failing open reports an error without leaking the command output', async
   assert.doesNotMatch(JSON.stringify(result), /secret|Users/);
 });
 
-test('volume steps by 6 within 0..100 and reports the new level', async () => {
+// The system volume call: one osascript run with the step as its argument.
+const volumeCall = calls => calls.find(call => call.args[1] === SYSTEM_VOLUME_SCRIPT);
+
+test('volume steps by 6 within 0..100 in one osascript run and reports the new level', async () => {
   const { actions, calls } = harness({ volume: 50 });
-  let result = await actions.execute({ type: 'system', system: 'volume-up' });
+  const result = await actions.execute({ type: 'system', system: 'volume-up' });
   assert.equal(result.ok, true);
-  assert.equal(osa(calls, 2), 'set volume output volume 56');
+  assert.equal(result.volume, 56);
   assert.match(result.message, /56/);
-  const low = harness({ volume: 3 });
-  await low.actions.execute({ type: 'system', system: 'volume-down' });
-  assert.equal(osa(low.calls, 2), 'set volume output volume 0');
-  const high = harness({ volume: 98 });
-  await high.actions.execute({ type: 'system', system: 'volume-up' });
-  assert.equal(osa(high.calls, 2), 'set volume output volume 100');
+  assert.deepEqual(volumeCall(calls).args, ['-e', SYSTEM_VOLUME_SCRIPT, '6']);
+  assert.equal(calls.length, 2, 'Feelharmonic is asked, then one volume run');
+  assert.equal((await harness({ volume: 3 }).actions.execute({ type: 'system', system: 'volume-down' })).volume, 0);
+  assert.equal((await harness({ volume: 98 }).actions.execute({ type: 'system', system: 'volume-up' })).volume, 100);
+});
+
+test('the system volume script clamps, skips a no-op set and takes the step as an argument', () => {
+  assert.match(SYSTEM_VOLUME_SCRIPT, /^on run argv/);
+  assert.match(SYSTEM_VOLUME_SCRIPT, /\(item 1 of argv\) as integer/);
+  assert.match(SYSTEM_VOLUME_SCRIPT, /if next < 0 then set next to 0/);
+  assert.match(SYSTEM_VOLUME_SCRIPT, /if next > 100 then set next to 100/);
+  assert.match(SYSTEM_VOLUME_SCRIPT, /if next is not current then set volume output volume next/);
+  assert.match(SYSTEM_VOLUME_SCRIPT, /if current is missing value then return "missing value"/);
 });
 
 test('adjustVolume is reusable for the rocker with any step', async () => {
@@ -52,14 +66,14 @@ test('adjustVolume is reusable for the rocker with any step', async () => {
   const result = await actions.adjustVolume(-10);
   assert.equal(result.ok, true);
   assert.equal(result.volume, 30);
-  assert.equal(osa(calls, 2), 'set volume output volume 30');
+  assert.equal(volumeCall(calls).args[2], '-10');
 });
 
 test('volume asks Feelharmonic first with only the direction and a fresh id', async () => {
   const { actions, calls } = harness({ feelharmonic: 'handled' });
   const result = await actions.execute({ type: 'system', system: 'volume-down' });
   assert.deepEqual(result, { ok: true, code: 'volume', message: 'Feelharmonic 볼륨 내림', target: 'feelharmonic' });
-  assert.equal(calls.length, 1, 'the system volume is not read or set');
+  assert.equal(calls.length, 1, 'the system volume is not touched');
   const [ask] = calls;
   assert.equal(ask.file, '/usr/bin/osascript');
   assert.deepEqual(ask.args.slice(0, 3), ['-l', 'JavaScript', '-e']);
@@ -78,7 +92,7 @@ test('volume falls back to the system volume when Feelharmonic does not take the
     const { actions, calls } = harness({ volume: 50, feelharmonic: answer });
     const result = await actions.execute({ type: 'system', system: 'volume-up' });
     assert.equal(result.volume, 56, answer);
-    assert.equal(osa(calls, 2), 'set volume output volume 56', answer);
+    assert.ok(volumeCall(calls), answer);
   }
   const broken = harness({ volume: 50, fail: (file, args) => (args[0] === '-l' ? Object.assign(new Error('timeout'), { killed: true }) : null) });
   const result = await broken.actions.execute({ type: 'system', system: 'volume-down' });
@@ -87,13 +101,16 @@ test('volume falls back to the system volume when Feelharmonic does not take the
 });
 
 test('an output without a software volume is reported, not guessed', async () => {
-  const calls = [];
-  const actions = createSystemActions({ run: async (file, args) => { calls.push(args); return { stdout: 'missing value\n', stderr: '' }; }, copy: async () => {}, platform: 'darwin' });
+  const { actions } = harness({ volume: null });
   const result = await actions.execute({ type: 'system', system: 'volume-up' });
   assert.equal(result.ok, false);
   assert.equal(result.code, 'volume_unavailable');
-  assert.equal(calls.length, 2, 'Feelharmonic is asked, the volume is read, nothing is set');
-  assert.ok(!calls.some(args => String(args.at(-1)).startsWith('set volume')));
+});
+
+test('a failing volume run is reported without its output', async () => {
+  const { actions } = harness({ fail: (file, args) => (args[1] === SYSTEM_VOLUME_SCRIPT ? Object.assign(new Error('secret'), { stderr: 'secret' }) : null) });
+  const result = await actions.execute({ type: 'system', system: 'volume-up' });
+  assert.deepEqual(result, { ok: false, code: 'volume_failed', message: '볼륨을 바꾸지 못했습니다.' });
 });
 
 test('mute toggles and the other system keys use fixed commands', async () => {
@@ -179,6 +196,8 @@ test('the Feelharmonic request script is valid JavaScript (CI never runs osascri
   assert.doesNotThrow(() => new Function(FEELHARMONIC_SCRIPT));
   assert.match(FEELHARMONIC_SCRIPT, /sentAt: Date\.now\(\)/);
   assert.match(FEELHARMONIC_SCRIPT, /removeObserver\(observer\)/);
+  // A bridged NSArray count compared with === 0 is never true: the script would wait 0.5 s for nothing.
+  assert.match(FEELHARMONIC_SCRIPT, /Number\(\$\.NSRunningApplication\.runningApplicationsWithBundleIdentifier\('com\.lifefeel\.feelharmonic'\)\.count\) === 0/);
 });
 
 test('volume steps run one at a time so fast presses are not lost', async () => {
@@ -191,11 +210,10 @@ test('volume steps run one at a time so fast presses are not lost', async () => 
     await new Promise(resolve => setTimeout(resolve, 2));
     active -= 1;
     if (args[0] === '-l') return { stdout: 'absent\n', stderr: '' };
-    const script = String(args.at(-1));
-    if (script.startsWith('output volume of')) return { stdout: `${volume}\n`, stderr: '' };
-    const set = script.match(/set volume output volume (\d+)/);
-    if (set) volume = Number(set[1]);
-    return { stdout: '', stderr: '' };
+    const read = volume;
+    await new Promise(resolve => setTimeout(resolve, 2));
+    volume = Math.max(0, Math.min(100, read + Number(args[2])));
+    return { stdout: `${volume}\n`, stderr: '' };
   };
   const actions = createSystemActions({ run, copy: async () => {}, platform: 'darwin' });
   const results = await Promise.all([actions.adjustVolume(6), actions.adjustVolume(6), actions.adjustVolume(-6), actions.adjustVolume(6)]);

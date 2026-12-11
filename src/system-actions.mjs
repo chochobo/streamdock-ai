@@ -37,7 +37,8 @@ const FEELHARMONIC_TIMEOUT_MS = 2_000;
 export const FEELHARMONIC_SCRIPT = `ObjC.import('AppKit');
 function run(argv) {
   const step = argv[0], id = argv[1];
-  if ($.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.lifefeel.feelharmonic').count === 0) return 'absent';
+  // A bridged NSArray's count is not a JS number: compare after Number().
+  if (Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.lifefeel.feelharmonic').count) === 0) return 'absent';
   let answer = 'none';
   ObjC.registerSubclass({ name: 'StreamDockVolumeReply', methods: { 'reply:': { types: ['void', ['id']], implementation: function (note) {
     const info = note.userInfo;
@@ -57,15 +58,28 @@ function run(argv) {
   return answer;
 }`;
 
+// The step in points comes as the first argument; the result is clamped to 0..100.
+export const SYSTEM_VOLUME_SCRIPT = `on run argv
+  set current to output volume of (get volume settings)
+  if current is missing value then return "missing value"
+  set next to current + ((item 1 of argv) as integer)
+  if next < 0 then set next to 0
+  if next > 100 then set next to 100
+  if next is not current then set volume output volume next
+  return next
+end run`;
+
 const ok = (code, message, extra = {}) => ({ ok: true, code, message, ...extra });
 const fail = (code, message) => ({ ok: false, code, message });
-const clamp = value => Math.max(0, Math.min(100, value));
 
 export function createSystemActions({ run = execFileAsync, copy = pbcopy, platform = process.platform } = {}) {
   const osascript = (script, timeout = AUTOMATION_TIMEOUT_MS) => run(OSASCRIPT, ['-e', script], { timeout });
 
-  async function currentVolume() {
-    const { stdout } = await osascript('output volume of (get volume settings)');
+  // Reading and setting the volume each cost ~0.3 s in osascript, so one
+  // run does both: prints the new level, or `missing value` for an output
+  // without a software volume. `delta` arrives as an argument, never as code.
+  async function stepSystemVolume(delta) {
+    const { stdout } = await run(OSASCRIPT, ['-e', SYSTEM_VOLUME_SCRIPT, String(delta)], { timeout: AUTOMATION_TIMEOUT_MS });
     const value = Number.parseInt(String(stdout).trim(), 10);
     return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
   }
@@ -100,10 +114,8 @@ export function createSystemActions({ run = execFileAsync, copy = pbcopy, platfo
       return ok('volume', delta > 0 ? 'Feelharmonic 볼륨 올림' : 'Feelharmonic 볼륨 내림', { target: 'feelharmonic' });
     }
     try {
-      const current = await currentVolume();
-      if (current === null) return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
-      const next = clamp(current + delta);
-      if (next !== current) await osascript(`set volume output volume ${next}`);
+      const next = await stepSystemVolume(delta);
+      if (next === null) return fail('volume_unavailable', '이 출력 장치는 볼륨을 조절할 수 없습니다.');
       return ok('volume', `볼륨 ${next}%`, { volume: next });
     } catch {
       return fail('volume_failed', '볼륨을 바꾸지 못했습니다.');
