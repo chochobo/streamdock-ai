@@ -434,7 +434,7 @@ export function createDevice({ mode = 'simulator', profile: initialProfile = PRO
       try {
         if (await (dependencies?.officialAppRunning || officialAppRunning)()) throw new Error('먼저 공식 StreamDock 앱을 종료하세요.');
         const hid = dependencies?.hid || await import('node-hid');
-        sharp = dependencies?.sharp || (await import('sharp')).default;
+        sharp = dependencies?.sharp || (await import('./image-process.mjs')).sharp;
         const devices = await hid.devicesAsync();
         const matches = devices.filter(d => profileForUsb(d.vendorId, d.productId) && d.usagePage > 1025 && d.usage === 1 && d.path);
         if (matches.length !== 1) throw new Error(matches.length ? '일치하는 장치가 여러 개입니다.' : '지원하는 StreamDock 장치(293S V3, XL)를 찾지 못했습니다. USB 연결과 권한을 확인하세요.');
