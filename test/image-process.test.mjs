@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import realSharp from 'sharp';
 import { createImageProcess } from '../src/image-process.mjs';
 import { normalizeIcon } from '../src/shortcut-icons.mjs';
@@ -53,9 +55,52 @@ test('drawings survive a crash of the image process', async () => {
   assert.notEqual(sharp.pid(), first);
 });
 
-test('a process that never answers is stopped and the caller gets an error', async () => {
-  const sharp = createImageProcess({ timeoutMs: 100, workerPath: new URL('./fixtures/silent-image-worker.mjs', import.meta.url).pathname });
-  await assert.rejects(sharp(svg('red')).png().toBuffer(), /Image process stopped/);
+const fixture = name => new URL(`./fixtures/${name}`, import.meta.url).pathname;
+
+test('a stuck image fails alone and the ones behind it are still drawn', async () => {
+  const sharp = createImageProcess({ timeoutMs: 1000, workerPath: fixture('sticky-image-worker.mjs') });
+  const results = await Promise.allSettled(['stuck', 'a', 'b', 'c'].map(name => sharp(name).toBuffer()));
+  assert.match(results[0].reason?.message, /took too long/);
+  assert.deepEqual(results.slice(1).map(result => result.value), ['a', 'b', 'c']);
+});
+
+test('waiting does not count toward the time limit', async () => {
+  const sharp = createImageProcess({ timeoutMs: 1000, workerPath: fixture('sticky-image-worker.mjs') });
+  const slow = Array.from({ length: 8 }, () => sharp('slow').toBuffer()); // 8 x 200 ms > 1000 ms
+  assert.deepEqual(await Promise.all(slow), Array(8).fill('slow'));
+});
+
+test('a failed replacement keeps the old process and is not retried on every drawing', async t => {
+  let time = 0;
+  const errors = t.mock.method(console, 'error', () => {});
+  const sharp = createImageProcess({ maxAgeMs: 1000, now: () => time, workerPath: fixture('sticky-image-worker.mjs') });
+  await sharp('a').toBuffer();
+  const first = sharp.pid();
+  process.env.STICKY_WORKER_EXIT = '1';
+  t.after(() => { delete process.env.STICKY_WORKER_EXIT; });
+  time = 1000;
+  for (let i = 0; i < 5; i++) assert.equal(await sharp('slow').toBuffer(), 'slow');
+  await until(() => errors.mock.callCount() > 0);
+  await sharp('slow').toBuffer();
+  assert.equal(sharp.pid(), first);
+  assert.equal(errors.mock.callCount(), 1);
+  delete process.env.STICKY_WORKER_EXIT;
+  time = 62_000;
+  await sharp('a').toBuffer();
+  await until(() => sharp.pid() !== first && !alive(first));
+});
+
+test('arguments that cannot be copied reject and leave the process usable', async () => {
+  const sharp = createImageProcess({ timeoutMs: 1000, workerPath: fixture('sticky-image-worker.mjs') });
+  await assert.rejects(sharp('a', { bad() {} }).toBuffer(), /could not be cloned/);
+  assert.equal(await sharp('b').toBuffer(), 'b');
+});
+
+const script = body => ['--input-type=module', '-e', `import { sharp } from ${JSON.stringify(new URL('../src/image-process.mjs', import.meta.url).href)}; const draw = () => sharp({ create: { width: 8, height: 8, channels: 3, background: '#000' } }).png().toBuffer(); ${body}`];
+
+test('an idle image process does not keep the app running, and ends with it', async () => {
+  const { stdout } = await promisify(execFile)(process.execPath, script('await draw(); console.log(sharp.pid());'), { timeout: 10_000 });
+  await until(() => !alive(Number(stdout)));
 });
 
 test('only the image process loads sharp', async () => {

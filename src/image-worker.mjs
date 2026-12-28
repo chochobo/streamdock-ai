@@ -5,7 +5,8 @@ import sharp from 'sharp';
 sharp.concurrency(1);
 // Ctrl-C reaches the whole group; the parent decides when this process ends.
 process.on('SIGINT', () => {});
-process.on('disconnect', () => process.exit(0));
+// process.exit() would wait for a drawing in progress.
+process.on('disconnect', () => process.kill(process.pid, 'SIGKILL'));
 
 let last = Promise.resolve();
 process.on('message', ({ id, input, options, calls, result }) => {
