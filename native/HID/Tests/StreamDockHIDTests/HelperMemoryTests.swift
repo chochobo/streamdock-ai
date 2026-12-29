@@ -11,8 +11,14 @@ final class HelperMemoryTests: XCTestCase {
         process.arguments = ["--simulate"]
         process.standardInput = input
         process.standardOutput = output
+        // A helper that exits early must fail this test, not end the whole run with SIGPIPE.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
         defer { if process.isRunning { process.terminate() } }
+        // Reads below have no deadline of their own: ending a stuck helper ends them.
+        let watchdog = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: watchdog)
+        defer { watchdog.cancel() }
 
         var buffer = Data()
         func readLine() throws -> Data {

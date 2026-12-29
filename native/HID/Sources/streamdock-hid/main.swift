@@ -8,6 +8,7 @@ let outputLock = NSLock()
 func emit(_ obj: [String: Any]) {
     // The request loop below never leaves its dispatch block, so that block's pool is never
     // drained. Without a pool here every answer keeps about 4.5 KB until the helper exits (#61).
+    // This covers answers only: new code in the loop that autoreleases needs its own pool.
     autoreleasepool {
         guard JSONSerialization.isValidJSONObject(obj), let bytes = try? JSONSerialization.data(withJSONObject: obj),
               var line = String(data: bytes, encoding: .utf8) else { return }
