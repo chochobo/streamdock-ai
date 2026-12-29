@@ -8,6 +8,7 @@ build/
 *.xcuserstate
 
 # Local tooling and operating system files
+.idea/
 .serena/
 **/.omc/
 .openchrome/
