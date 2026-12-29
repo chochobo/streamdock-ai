@@ -6,11 +6,15 @@ import StreamDockHID
 struct Request: Decodable { let id: Int; let packet: String }
 let outputLock = NSLock()
 func emit(_ obj: [String: Any]) {
-    guard JSONSerialization.isValidJSONObject(obj), let bytes = try? JSONSerialization.data(withJSONObject: obj),
-          var line = String(data: bytes, encoding: .utf8) else { return }
-    line += "\n"
-    outputLock.lock(); defer { outputLock.unlock() }
-    FileHandle.standardOutput.write(Data(line.utf8))
+    // The request loop below never leaves its dispatch block, so that block's pool is never
+    // drained. Without a pool here every answer keeps about 4.5 KB until the helper exits (#61).
+    autoreleasepool {
+        guard JSONSerialization.isValidJSONObject(obj), let bytes = try? JSONSerialization.data(withJSONObject: obj),
+              var line = String(data: bytes, encoding: .utf8) else { return }
+        line += "\n"
+        outputLock.lock(); defer { outputLock.unlock() }
+        FileHandle.standardOutput.write(Data(line.utf8))
+    }
 }
 let simulator = CommandLine.arguments.contains("--simulate")
 let device = StreamDockDevice()
