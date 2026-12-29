@@ -6,5 +6,5 @@ let package = Package(name: "StreamDockHID", platforms: [.macOS(.v13)], products
 ], targets: [
   .target(name: "StreamDockHID"),
   .executableTarget(name: "streamdock-hid", dependencies: ["StreamDockHID"]),
-  .testTarget(name: "StreamDockHIDTests", dependencies: ["StreamDockHID"]),
+  .testTarget(name: "StreamDockHIDTests", dependencies: ["StreamDockHID", "streamdock-hid"]),
 ])
